@@ -1,0 +1,11 @@
+[package]
+name = "fatadesk-cli"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "FataDesk command-line prototype"
+
+[dependencies]
+fatadesk-core = { path = "../fatadesk-core" }
+fatadesk-model = { path = "../fatadesk-model" }
+serde_json = "1"

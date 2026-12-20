@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=FataDesk
+Comment=Local multilingual desktop agent
+Exec=fatadesk-cli
+Terminal=true
+Categories=Utility;Accessibility;

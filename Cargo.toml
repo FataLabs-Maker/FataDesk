@@ -1,0 +1,10 @@
+[workspace]
+members = ["crates/fatadesk-core", "crates/fatadesk-cli", "crates/fatadesk-windows", "crates/fatadesk-linux", "crates/fatadesk-ui", "crates/fatadesk-mcp", "crates/fatadesk-model"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

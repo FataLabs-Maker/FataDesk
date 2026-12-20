@@ -1,0 +1,10 @@
+[package]
+name = "fatadesk-linux"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Linux AT-SPI adapter for FataDesk"
+
+[dependencies]
+fatadesk-core = { path = "../fatadesk-core" }
+serde_json = "1"

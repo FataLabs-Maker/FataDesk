@@ -1,0 +1,11 @@
+[package]
+name = "fatadesk-ui"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Overlay state, confirmation, history, and emergency stop for FataDesk"
+
+[dependencies]
+fatadesk-core = { path = "../fatadesk-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,214 @@
+use fatadesk_core::{guard, mock_model, Element, ModelOutput, Observation, Role};
+use fatadesk_model::{OnnxModel, PointerMode};
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+
+fn element(id: u32, role: Role, label: &str, x: f32, y: f32) -> Element {
+    Element {
+        id,
+        role,
+        label: label.to_string(),
+        value: None,
+        enabled: true,
+        selected: false,
+        x,
+        y,
+    }
+}
+
+fn demo(command: String) -> Observation {
+    Observation {
+        command,
+        command_locale: "id".to_string(),
+        ui_locale: Some("id".to_string()),
+        app: "FataDesk Demo".to_string(),
+        window_title: "Dokumen contoh".to_string(),
+        elements: vec![
+            element(1, Role::Button, "Simpan", 0.82, 0.90),
+            element(2, Role::Button, "Batal", 0.68, 0.90),
+            element(3, Role::Button, "Hapus", 0.10, 0.90),
+            element(4, Role::TextField, "Judul", 0.50, 0.25),
+            element(5, Role::PasswordField, "Kata sandi", 0.50, 0.45),
+        ],
+        history: vec![],
+    }
+}
+
+struct Options {
+    confirmed: bool,
+    bench: bool,
+    observation_path: Option<PathBuf>,
+    model_path: Option<PathBuf>,
+    tokenizer_path: Option<PathBuf>,
+    pointer_mode: PointerMode,
+    ort_dylib: Option<PathBuf>,
+    command_words: Vec<String>,
+}
+
+fn parse_args(args: &[String]) -> Result<Options, String> {
+    let mut options = Options {
+        confirmed: false,
+        bench: false,
+        observation_path: None,
+        model_path: env::var_os("FATADESK_MODEL").map(PathBuf::from),
+        tokenizer_path: env::var_os("FATADESK_TOKENIZER").map(PathBuf::from),
+        pointer_mode: match env::var("FATADESK_POINTER_MODE") {
+            Ok(value) => PointerMode::parse(&value)
+                .ok_or_else(|| format!("invalid FATADESK_POINTER_MODE: {value}"))?,
+            Err(_) => PointerMode::default(),
+        },
+        ort_dylib: env::var_os("ORT_DYLIB_PATH").map(PathBuf::from),
+        command_words: Vec::new(),
+    };
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = |name: &str| {
+            iter.next()
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("{name} requires a path"))
+        };
+        match arg.as_str() {
+            "--confirmed" => options.confirmed = true,
+            "--bench" => options.bench = true,
+            "--observation" => options.observation_path = Some(value("--observation")?),
+            "--model" => options.model_path = Some(value("--model")?),
+            "--tokenizer" => options.tokenizer_path = Some(value("--tokenizer")?),
+            "--ort-dylib" => options.ort_dylib = Some(value("--ort-dylib")?),
+            "--pointer-mode" => {
+                let raw = iter
+                    .next()
+                    .ok_or("--pointer-mode requires first|segment")?;
+                options.pointer_mode = PointerMode::parse(raw)
+                    .ok_or_else(|| format!("invalid --pointer-mode: {raw}"))?;
+            }
+            other if other.starts_with("--") => {
+                return Err(format!("unknown flag: {other}"));
+            }
+            word => options.command_words.push(word.to_string()),
+        }
+    }
+    Ok(options)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let options = match parse_args(&args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let observation = if let Some(path) = &options.observation_path {
+        match fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| serde_json::from_str::<Observation>(&text).map_err(|e| e.to_string()))
+        {
+            Ok(observation) => observation,
+            Err(error) => {
+                eprintln!("invalid observation: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        let command = options.command_words.join(" ");
+        demo(if command.is_empty() {
+            "Klik Simpan".to_string()
+        } else {
+            command
+        })
+    };
+
+    // Default stays the mock model; the ONNX model is opt-in via
+    // --model / FATADESK_MODEL.
+    let mut onnx_model: Option<OnnxModel> = None;
+    if let Some(model_path) = &options.model_path {
+        let tokenizer_path = options
+            .tokenizer_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("data/generated/fata-action-tokenizer.model"));
+        match OnnxModel::load(
+            model_path,
+            &tokenizer_path,
+            options.pointer_mode,
+            options.ort_dylib.as_deref(),
+        ) {
+            Ok(model) => onnx_model = Some(model),
+            Err(error) => {
+                eprintln!("failed to load ONNX model: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let using_onnx = onnx_model.is_some();
+    let mut predict = |observation: &Observation| -> Result<ModelOutput, String> {
+        match &mut onnx_model {
+            Some(model) => model.predict(observation).map_err(|e| e.to_string()),
+            None => Ok(mock_model(observation)),
+        }
+    };
+
+    if options.bench {
+        let iterations = if using_onnx { 100u32 } else { 100_000u32 };
+        // Warmup is not timed.
+        if using_onnx {
+            for _ in 0..3 {
+                let _ = predict(&observation);
+            }
+        }
+        let start = Instant::now();
+        let mut ok = 0u32;
+        for _ in 0..iterations {
+            match predict(&observation) {
+                Ok(output) => {
+                    if guard(&observation, &output, false, 0.70).is_ok() {
+                        ok += 1;
+                    }
+                }
+                Err(error) => {
+                    eprintln!("prediction failed: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        let elapsed = start.elapsed();
+        println!(
+            "bench {}+guard: {} iterations, {} ok, {:.3} ms total, {:.3} ms/decision",
+            if using_onnx { "onnx" } else { "mock" },
+            iterations,
+            ok,
+            elapsed.as_secs_f64() * 1000.0,
+            elapsed.as_secs_f64() * 1000.0 / iterations as f64
+        );
+        return ExitCode::SUCCESS;
+    }
+
+    let started = Instant::now();
+    let output = match predict(&observation) {
+        Ok(output) => output,
+        Err(error) => {
+            eprintln!("prediction failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!("Command  : {}", observation.command);
+    println!(
+        "Model    : {} ({:.3} ms)",
+        serde_json::to_string(&output).unwrap_or_else(|_| format!("{:?}", output)),
+        latency_ms
+    );
+    match guard(&observation, &output, options.confirmed, 0.70) {
+        Ok(decision) => {
+            println!("Guard    : {:?} (no real click executed)", decision);
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            println!("Penjaga  : DIBLOKIR - {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
