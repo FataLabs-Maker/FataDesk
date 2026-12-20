@@ -218,12 +218,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
-name = "fatadesk-cli"
+name = "fatadesk-agent"
 version = "0.1.0"
 dependencies = [
  "fatadesk-core",
+ "fatadesk-ui",
+]
+
+[[package]]
+name = "fatadesk-cli"
+version = "0.1.0"
+dependencies = [
+ "fatadesk-agent",
+ "fatadesk-core",
  "fatadesk-external",
+ "fatadesk-linux",
  "fatadesk-model",
+ "fatadesk-ui",
+ "fatadesk-windows",
  "serde_json",
 ]
 
@@ -248,6 +260,7 @@ dependencies = [
 name = "fatadesk-linux"
 version = "0.1.0"
 dependencies = [
+ "fatadesk-agent",
  "fatadesk-core",
  "serde_json",
 ]
@@ -283,6 +296,7 @@ dependencies = [
 name = "fatadesk-windows"
 version = "0.1.0"
 dependencies = [
+ "fatadesk-agent",
  "fatadesk-core",
  "windows",
 ]

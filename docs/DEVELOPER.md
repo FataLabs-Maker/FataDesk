@@ -3,9 +3,17 @@
 ## Architecture
 
 - `fatadesk-core`: observation/action contract, safety guard, mock model.
-- `fatadesk-cli`: demo and decision benchmark.
-- `fatadesk-linux`: AT-SPI role mapping.
-- `fatadesk-windows`: UI Automation role mapping.
+- `fatadesk-agent`: agent loop (observe -> brain -> guard -> terminal
+  confirmation -> adapter execute -> re-observe) over the shared
+  `DesktopAdapter` trait; invalid/unsafe decisions abstain or block with
+  no adapter action, emergency stop checked before execution, local
+  history appended per step.
+- `fatadesk-cli`: demo, decision benchmark, and `--execute` real loop
+  (opt-in only; `--confirmed` cannot pre-approve real execution).
+- `fatadesk-linux`: AT-SPI adapter (observe/click/type via the Python
+  helper bridge), implements `DesktopAdapter`.
+- `fatadesk-windows`: UI Automation adapter (observe/click/type),
+  implements `DesktopAdapter` on the Windows target.
 - `fatadesk-ui`: overlay state, confirmation, history, emergency stop.
 - `fatadesk-mcp`: stdio MCP server.
 - `fatadesk-external`: optional user-chosen external model
@@ -30,7 +38,9 @@
 ```bash
 cargo test
 cargo build --release
-cargo check -p fatadesk-windows --target x86_64-pc-windows-gnu
+cargo check -p fatadesk-windows -p fatadesk-agent --target x86_64-pc-windows-gnu
+# Real loop, headless: GTK test app under Xvfb + AT-SPI, then
+# fatadesk-cli --execute "Klik Simpan" (mock, external mock server, ONNX)
 ```
 
 ## Reference inference

@@ -8,7 +8,9 @@
 //! native Rust AT-SPI D-Bus client so the final app does not depend on
 //! Python.
 
+use fatadesk_agent::DesktopAdapter;
 use fatadesk_core::{Element, Observation, Role};
+use std::fmt;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -23,7 +25,21 @@ pub enum AdapterError {
 pub trait LinuxAdapter {
     fn observe(&self, command: &str, command_locale: &str) -> Result<Observation, AdapterError>;
     fn execute_click(&self, element: &Element) -> Result<(), AdapterError>;
+    fn execute_type(&self, element: &Element, text: &str) -> Result<(), AdapterError>;
 }
+
+impl fmt::Display for AdapterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotImplementedOnThisPlatform => write!(f, "not implemented on this platform"),
+            Self::WindowNotFound => write!(f, "window not found"),
+            Self::ElementNotFound(id) => write!(f, "element {id} not found"),
+            Self::HelperFailed(message) => write!(f, "AT-SPI helper failed: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for AdapterError {}
 
 /// Mapping from AT-SPI role names to FataDesk contract roles.
 pub fn role_from_atspi(role: &str) -> Role {
@@ -72,7 +88,7 @@ impl AtspiLinuxAdapter {
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
-    pub fn execute_type(&self, element: &Element, text: &str) -> Result<(), AdapterError> {
+    fn execute_type_inner(&self, element: &Element, text: &str) -> Result<(), AdapterError> {
         if element.role == Role::PasswordField {
             return Err(AdapterError::HelperFailed("password_forbidden".into()));
         }
@@ -87,6 +103,10 @@ impl LinuxAdapter for AtspiLinuxAdapter {
         let stdout = self.run(&["observe", "--command", command, "--locale", command_locale])?;
         serde_json::from_str(&stdout)
             .map_err(|e| AdapterError::HelperFailed(e.to_string()))
+    }
+
+    fn execute_type(&self, element: &Element, text: &str) -> Result<(), AdapterError> {
+        self.execute_type_inner(element, text)
     }
 
     fn execute_click(&self, element: &Element) -> Result<(), AdapterError> {
@@ -108,6 +128,27 @@ impl LinuxAdapter for UnavailableLinuxAdapter {
 
     fn execute_click(&self, _element: &Element) -> Result<(), AdapterError> {
         Err(AdapterError::NotImplementedOnThisPlatform)
+    }
+
+    fn execute_type(&self, _element: &Element, _text: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::NotImplementedOnThisPlatform)
+    }
+}
+
+/// The agent loop drives this adapter through the shared interface.
+impl DesktopAdapter for AtspiLinuxAdapter {
+    type Error = AdapterError;
+
+    fn observe(&self, command: &str, command_locale: &str) -> Result<Observation, AdapterError> {
+        LinuxAdapter::observe(self, command, command_locale)
+    }
+
+    fn execute_click(&self, element: &Element) -> Result<(), AdapterError> {
+        LinuxAdapter::execute_click(self, element)
+    }
+
+    fn execute_type(&self, element: &Element, text: &str) -> Result<(), AdapterError> {
+        LinuxAdapter::execute_type(self, element, text)
     }
 }
 

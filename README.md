@@ -19,10 +19,9 @@ element that was actually observed; it cannot invent a target.
 
 See Limitations below for the full list.
 
-Model weights are distributed separately on Hugging Face
-(placeholder: `https://huggingface.co/FataLabs/Fata-Action` — final repository
-name to be confirmed before publication). Training and test datasets are not
-distributed.
+Model weights are distributed separately on Hugging Face:
+https://huggingface.co/FataLabs/Fata-Action . Training and test datasets are
+not distributed.
 
 ## Architecture
 
@@ -31,9 +30,13 @@ distributed.
 - `crates/fatadesk-model` — Fata-Action ONNX runtime (ONNX Runtime is loaded
   dynamically; the runtime library must be bundled/supplied for a release)
   plus the SentencePiece tokenizer.
-- `crates/fatadesk-cli` — CLI demo. The mock model is the default; the ONNX
-  model is opt-in via `--model` / `FATADESK_MODEL`. The demo does not execute
-  real clicks.
+- `crates/fatadesk-agent` — the agent loop: observe the real window, ask
+  the chosen brain, run the safety guard, confirm in the terminal when
+  required, execute through the platform adapter, then observe again.
+- `crates/fatadesk-cli` — CLI. The mock model is the default; the ONNX
+  model is opt-in via `--model` / `FATADESK_MODEL`, an external model via
+  `--external`, and real execution via `--execute` (see below). Without
+  `--execute` nothing is ever clicked or typed.
 - `crates/fatadesk-external` — optional user-chosen external model mode
   (OpenAI-compatible chat completions). Off by default; see below.
 - `crates/fatadesk-linux` / `crates/fatadesk-windows` — AT-SPI and UI
@@ -71,6 +74,45 @@ python3 tools/infer_fata_action.py --model fata-action.onnx \
 ```
 
 See [docs/USER.md](docs/USER.md) and [docs/DEVELOPER.md](docs/DEVELOPER.md).
+
+## Real execution (`--execute`, opt-in)
+
+Without `--execute` the CLI only prints a guarded decision and never
+touches a real window. With `--execute` it runs one real agent step on
+the foreground window: observe through the platform adapter (AT-SPI on
+Linux via `tools/linux_atspi_adapter.py`, UI Automation on Windows),
+decide with the chosen brain, guard, ask for terminal confirmation when
+the action is dangerous or the decision is `confirm`, execute the click
+or typing, then observe again. This works with every brain:
+
+```bash
+# local Fata-Action (default brain; ONNX Runtime library required)
+cargo run -p fatadesk-cli -- --execute --model fata-action.onnx \
+  --tokenizer fata-action-tokenizer.model "Klik Simpan"
+# user-chosen external model
+cargo run -p fatadesk-cli -- --execute --external \
+  --external-base-url https://api.example.com/v1 \
+  --external-model your-model-name "Klik Simpan"
+# mock brain, for adapter testing only
+cargo run -p fatadesk-cli -- --execute "Klik Simpan"
+```
+
+Safety in execute mode: `--confirmed` cannot pre-approve a real action
+(confirmation is always asked in the terminal, type `yes`), password
+fields are never read or typed into, typed text must be an exact
+substring of your command, an invalid model answer abstains, and only an
+element from the same observation can be acted on. Steps are appended
+to a local history file (`FATADESK_HISTORY`, default
+`fatadesk-history.jsonl`); set `FATADESK_EMERGENCY_STOP_FILE` to a path
+and create that file to halt execution. `--locale` sets the command
+locale (default `id`).
+
+Verified headless on Linux (GTK test app under Xvfb): mock, external
+(mock server), and local ONNX brains each performed a real click, typing
+into a text field worked, and a delete click was blocked pending
+confirmation for both the mock and external brains. A real graphical
+desktop/Wayland and a real Windows PC are still untested, and there is
+still no native graphical overlay.
 
 ## Optional external model mode
 
@@ -147,11 +189,12 @@ quoted labels 1.0000.
 ## Limitations
 
 - The public release gate has not passed.
-- Real-UI performance is unproven. Linux AT-SPI click/type is proven only
-  headless under Xvfb (graphical desktop / Wayland untested). Windows UI
-  Automation observe/type/click is proven in CI on a test window (password
-  typing rejected); the NSIS installer (637 KB) has not yet been run on a
-  real user's Windows PC.
+- Real-UI performance is unproven. The `--execute` loop is proven only
+  headless under Xvfb on a GTK test app (graphical desktop / Wayland
+  untested). Windows UI Automation observe/type/click is proven in CI on
+  a test window (password typing rejected) and the Windows adapter plus
+  agent loop cross-compile, but the loop has not run on a real Windows
+  PC; the NSIS installer (637 KB) has not yet been run on one either.
 - No native graphical overlay yet; the CLI still defaults to the mock model
   (external mode is opt-in and unmeasured; see above);
   ONNX Runtime must be bundled for a release build.

@@ -180,7 +180,7 @@ fn find(element_id: u32) -> Result<IUIAutomationElement, AdapterError> {
 }
 
 impl UiaWindowsAdapter {
-    pub fn execute_type(&self, element: &Element, text: &str) -> Result<(), AdapterError> {
+    fn execute_type_inner(&self, element: &Element, text: &str) -> Result<(), AdapterError> {
         if element.role == Role::PasswordField {
             return Err(AdapterError::HelperFailed("password_forbidden".into()));
         }
@@ -200,6 +200,10 @@ impl UiaWindowsAdapter {
 }
 
 impl WindowsAdapter for UiaWindowsAdapter {
+    fn execute_type(&self, element: &Element, text: &str) -> Result<(), AdapterError> {
+        self.execute_type_inner(element, text)
+    }
+
     fn observe(&self, command: &str, command_locale: &str) -> Result<Observation, AdapterError> {
         let collected = collect()?;
         Ok(Observation {

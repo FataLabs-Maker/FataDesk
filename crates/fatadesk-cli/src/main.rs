@@ -1,8 +1,11 @@
-use fatadesk_core::{guard, mock_model, Element, ModelOutput, Observation, Role};
+use fatadesk_agent::run_step;
+use fatadesk_core::{guard, mock_model, Decision, Element, ModelOutput, Observation, Role};
 use fatadesk_external::{predict_or_abstain, ExternalConfig};
 use fatadesk_model::{OnnxModel, PointerMode};
+use fatadesk_ui::{EmergencyStop, LocalHistory};
 use std::env;
 use std::fs;
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -40,6 +43,8 @@ fn demo(command: String) -> Observation {
 
 struct Options {
     confirmed: bool,
+    execute: bool,
+    locale: String,
     bench: bool,
     observation_path: Option<PathBuf>,
     model_path: Option<PathBuf>,
@@ -55,6 +60,8 @@ struct Options {
 fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         confirmed: false,
+        execute: false,
+        locale: "id".to_string(),
         bench: false,
         observation_path: None,
         model_path: env::var_os("FATADESK_MODEL").map(PathBuf::from),
@@ -81,6 +88,12 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         };
         match arg.as_str() {
             "--confirmed" => options.confirmed = true,
+            // Real execution is opt-in only; without this flag the CLI
+            // never clicks or types on a real window.
+            "--execute" => options.execute = true,
+            "--locale" => {
+                options.locale = iter.next().cloned().ok_or("--locale requires a locale")?
+            }
             "--external" => options.external = true,
             "--external-base-url" => {
                 options.external_base_url = Some(
@@ -132,6 +145,24 @@ fn main() -> ExitCode {
     }
     if options.external && options.bench {
         eprintln!("--bench is refused in external mode: it would bill the user's endpoint");
+        return ExitCode::FAILURE;
+    }
+    if options.execute && options.bench {
+        eprintln!("--execute and --bench cannot be combined");
+        return ExitCode::FAILURE;
+    }
+    if options.execute && options.observation_path.is_some() {
+        eprintln!("--execute observes the real window; --observation is demo-only");
+        return ExitCode::FAILURE;
+    }
+    if options.execute && options.confirmed {
+        eprintln!(
+            "--confirmed cannot pre-approve real execution; confirmation is asked in the terminal"
+        );
+        return ExitCode::FAILURE;
+    }
+    if options.execute && options.command_words.is_empty() {
+        eprintln!("--execute requires an explicit command, for example: --execute \"Klik Simpan\"");
         return ExitCode::FAILURE;
     }
     let external_config = if options.external {
@@ -213,6 +244,10 @@ fn main() -> ExitCode {
         }
     };
 
+    if options.execute {
+        return run_execute(&options, &mut predict);
+    }
+
     if options.bench {
         let iterations = if using_onnx { 100u32 } else { 100_000u32 };
         // Warmup is not timed.
@@ -269,8 +304,118 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            println!("Penjaga  : DIBLOKIR - {error}");
+            println!("Guard    : BLOCKED - {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Real agent loop: observe the foreground window through the platform
+/// adapter, let the chosen brain decide, guard, confirm in the terminal
+/// when required, execute, and observe again. Only reachable with the
+/// explicit `--execute` flag.
+fn run_execute(
+    options: &Options,
+    predict: &mut dyn FnMut(&Observation) -> Result<ModelOutput, String>,
+) -> ExitCode {
+    let command = options.command_words.join(" ");
+    let emergency = EmergencyStop::default();
+    if let Ok(stop_file) = env::var("FATADESK_EMERGENCY_STOP_FILE") {
+        if PathBuf::from(&stop_file).exists() {
+            emergency.stop();
+        }
+    }
+    let history_path = env::var_os("FATADESK_HISTORY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("fatadesk-history.jsonl"));
+    let history = LocalHistory::new(history_path);
+
+    let mut confirmer = |text: &str| -> bool {
+        println!("{text}");
+        print!("Type yes to execute this action: ");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if std::io::stdin().lock().read_line(&mut line).is_err() {
+            return false;
+        }
+        line.trim().eq_ignore_ascii_case("yes")
+    };
+
+    #[cfg(target_os = "linux")]
+    let report = {
+        let adapter = fatadesk_linux::AtspiLinuxAdapter::default();
+        run_step(
+            &adapter,
+            &command,
+            &options.locale,
+            predict,
+            &mut confirmer,
+            &emergency,
+            Some(&history),
+        )
+    };
+    #[cfg(windows)]
+    let report = {
+        let adapter = fatadesk_windows::UiaWindowsAdapter;
+        run_step(
+            &adapter,
+            &command,
+            &options.locale,
+            predict,
+            &mut confirmer,
+            &emergency,
+            Some(&history),
+        )
+    };
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let report = {
+        eprintln!("--execute is only available on Linux (AT-SPI) and Windows (UI Automation)");
+        return ExitCode::FAILURE;
+    };
+
+    if let Some(observation) = &report.observation {
+        println!(
+            "Observed : {} / {} ({} elements)",
+            observation.app,
+            observation.window_title,
+            observation.elements.len()
+        );
+        for element in &observation.elements {
+            println!(
+                "  [{}] {:?} '{}' enabled={}",
+                element.id, element.role, element.label, element.enabled
+            );
+        }
+    }
+    if let Some(output) = &report.output {
+        println!(
+            "Model    : {}",
+            serde_json::to_string(output).unwrap_or_else(|_| format!("{output:?}"))
+        );
+    }
+    if report.executed {
+        println!("Executed : real action performed through the platform adapter");
+        if let Some(after) = &report.after {
+            println!(
+                "After    : {} / {} ({} elements)",
+                after.app,
+                after.window_title,
+                after.elements.len()
+            );
+            for element in &after.elements {
+                if let Some(value) = &element.value {
+                    println!("  [{}] {:?} '{}' value='{value}'", element.id, element.role, element.label);
+                }
+            }
+        }
+        ExitCode::SUCCESS
+    } else {
+        println!("Result   : {} (no real action executed)", report.reason);
+        match report.decision {
+            Some(Decision::Ask) | Some(Decision::Abstain) | Some(Decision::Done) => {
+                ExitCode::SUCCESS
+            }
+            _ => ExitCode::FAILURE,
         }
     }
 }

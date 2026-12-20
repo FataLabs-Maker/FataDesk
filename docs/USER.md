@@ -1,8 +1,9 @@
 # FataDesk User Guide
 
-Status: experimental developer preview. The CLI demo uses the mock model
-by default and does not execute real clicks; the trained Fata-Action
-model is distributed separately (see the project README).
+Status: experimental developer preview. By default the CLI only prints a
+guarded decision and does not execute real clicks; real execution needs
+the explicit `--execute` flag (below). The trained Fata-Action model is
+distributed separately (see the project README).
 
 ## Running the demo
 
@@ -14,7 +15,28 @@ Linux:
 ```
 
 The first command produces a safe decision. The second stops for
-confirmation. The demo does not execute clicks.
+confirmation. Without `--execute`, nothing is clicked.
+
+## Real execution
+
+Add `--execute` to run one real step on the foreground window: FataDesk
+observes it, decides, and only then clicks or types. Dangerous actions
+(delete, send, pay, ...) always ask in the terminal first — type `yes`
+to approve; anything else cancels. `--confirmed` cannot pre-approve a
+real action.
+
+```bash
+./fatadesk-cli --execute "Klik Simpan"
+./fatadesk-cli --execute --model fata-action.onnx \
+  --tokenizer fata-action-tokenizer.model "Klik Simpan"
+./fatadesk-cli --execute --external --external-base-url https://api.example.com/v1 \
+  --external-model your-model-name "Klik Simpan"
+```
+
+Steps are recorded in a local history file (`FATADESK_HISTORY`, default
+`fatadesk-history.jsonl`) that you can delete. To halt execution, set
+`FATADESK_EMERGENCY_STOP_FILE` to a path and create that file. There is
+no graphical overlay yet; confirmation happens in the terminal.
 
 ## Optional external model
 

@@ -110,9 +110,9 @@ impl fmt::Display for GuardError {
             Self::TargetNotFound(id) => write!(f, "target {id} is not in the element list"),
             Self::TargetDisabled(id) => write!(f, "target {id} is disabled"),
             Self::PasswordTarget(id) => write!(f, "target {id} is a password field"),
-            Self::ForbiddenAction => write!(f, "aksi dilarang otomatis"),
+            Self::ForbiddenAction => write!(f, "action is forbidden"),
             Self::ConfirmationRequired => write!(f, "action requires user confirmation"),
-            Self::ConfidenceTooLow => write!(f, "keyakinan model terlalu rendah"),
+            Self::ConfidenceTooLow => write!(f, "model confidence is too low"),
             Self::InvalidConfidence => write!(f, "invalid confidence score"),
             Self::TextNotFromCommand => write!(f, "typed text is not a substring of the user command"),
         }

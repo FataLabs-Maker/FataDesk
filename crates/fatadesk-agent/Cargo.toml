@@ -1,0 +1,10 @@
+[package]
+name = "fatadesk-agent"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "FataDesk agent loop: observe, decide, guard, confirm, execute, re-observe"
+
+[dependencies]
+fatadesk-core = { path = "../fatadesk-core" }
+fatadesk-ui = { path = "../fatadesk-ui" }

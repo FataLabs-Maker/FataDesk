@@ -117,10 +117,10 @@ impl OverlayState {
 
     pub fn render_text(&self) -> String {
         if self.stopped {
-            return "FataDesk BERHENTI DARURAT".to_string();
+            return "FataDesk EMERGENCY STOP".to_string();
         }
         format!(
-            "FataDesk | {} | target: {} | keyakinan {}% | risiko {:?} | {:?}",
+            "FataDesk | {} | target: {} | confidence {}% | risk {:?} | {:?}",
             self.step,
             self.target_label.as_deref().unwrap_or("-"),
             self.confidence_percent,
@@ -183,7 +183,7 @@ mod tests {
         let obs = observation();
         let out = mock_model(&obs);
         let overlay = OverlayState::from_decision(&obs, &out, stop.is_stopped());
-        assert!(overlay.render_text().contains("BERHENTI DARURAT"));
+        assert!(overlay.render_text().contains("EMERGENCY STOP"));
         assert!(confirmation_text(&obs, &out).contains("Target: Hapus"));
     }
 

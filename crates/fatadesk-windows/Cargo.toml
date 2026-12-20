@@ -7,6 +7,7 @@ description = "Windows UI Automation adapter for FataDesk"
 
 [dependencies]
 fatadesk-core = { path = "../fatadesk-core" }
+fatadesk-agent = { path = "../fatadesk-agent" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [

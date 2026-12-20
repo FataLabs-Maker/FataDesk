@@ -7,4 +7,5 @@ description = "Linux AT-SPI adapter for FataDesk"
 
 [dependencies]
 fatadesk-core = { path = "../fatadesk-core" }
+fatadesk-agent = { path = "../fatadesk-agent" }
 serde_json = "1"

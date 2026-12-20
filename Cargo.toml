@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/fatadesk-core", "crates/fatadesk-cli", "crates/fatadesk-windows", "crates/fatadesk-linux", "crates/fatadesk-ui", "crates/fatadesk-mcp", "crates/fatadesk-model", "crates/fatadesk-external"]
+members = ["crates/fatadesk-core", "crates/fatadesk-cli", "crates/fatadesk-windows", "crates/fatadesk-linux", "crates/fatadesk-ui", "crates/fatadesk-mcp", "crates/fatadesk-model", "crates/fatadesk-external", "crates/fatadesk-agent"]
 resolver = "2"
 
 [profile.release]

@@ -42,7 +42,7 @@ fn main() {
                 std::process::exit(1);
             };
             match adapter.execute_type(element, text) {
-                Ok(()) => println!("ketik ke '{label}' terkirim"),
+                Ok(()) => println!("type into '{label}' sent"),
                 Err(e) => {
                     eprintln!("type failed: {e:?}");
                     std::process::exit(1);
