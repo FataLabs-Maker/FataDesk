@@ -1,0 +1,18 @@
+[package]
+name = "fatadesk-external"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Optional user-chosen external model (OpenAI-compatible) for FataDesk"
+
+[dependencies]
+fatadesk-core = { path = "../fatadesk-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Minimal blocking HTTPS client (rustls). Only used when the user
+# explicitly enables external mode; the local Fata-Action model stays
+# the default and needs no network or API key.
+ureq = { version = "3", features = ["json"] }
+
+[dev-dependencies]
+serde_json = "1"

@@ -4,8 +4,8 @@
 > NOT passed; this release is published with those limitations stated plainly:
 > metrics are on synthetic template data only, real-UI performance is
 > unproven, locked test v4 decision accuracy is 0.9480 and risk 0.9850, the
-> confirmation guard is mandatory, no installer is included in this
-> release (source and model only), there is no native graphical overlay yet, and the CLI
+> confirmation guard is mandatory, the Windows installer is untested on a
+> real user's PC, there is no native graphical overlay yet, and the CLI
 > defaults to a mock model. Do not rely on FataDesk to operate a real desktop
 > unattended.
 
@@ -19,10 +19,10 @@ element that was actually observed; it cannot invent a target.
 
 See Limitations below for the full list.
 
-Model weights are distributed separately on Hugging Face:
-https://huggingface.co/FataLabs/Fata-Action . Training and test datasets are
-not distributed. This release contains source code and model weights only;
-no installer is included.
+Model weights are distributed separately on Hugging Face
+(placeholder: `https://huggingface.co/FataLabs/Fata-Action` — final repository
+name to be confirmed before publication). Training and test datasets are not
+distributed.
 
 ## Architecture
 
@@ -34,6 +34,8 @@ no installer is included.
 - `crates/fatadesk-cli` — CLI demo. The mock model is the default; the ONNX
   model is opt-in via `--model` / `FATADESK_MODEL`. The demo does not execute
   real clicks.
+- `crates/fatadesk-external` — optional user-chosen external model mode
+  (OpenAI-compatible chat completions). Off by default; see below.
 - `crates/fatadesk-linux` / `crates/fatadesk-windows` — AT-SPI and UI
   Automation adapters (observe, click, type).
 - `crates/fatadesk-ui` — overlay state, confirmation, history, emergency stop
@@ -69,6 +71,42 @@ python3 tools/infer_fata_action.py --model fata-action.onnx \
 ```
 
 See [docs/USER.md](docs/USER.md) and [docs/DEVELOPER.md](docs/DEVELOPER.md).
+
+## Optional external model mode
+
+Fata-Action local is the default brain: offline, no API key, no cost. If
+you prefer, you can explicitly choose an external model instead — any
+OpenAI-compatible chat-completions endpoint:
+
+```bash
+export FATADESK_EXTERNAL_API_KEY="..."   # environment only, never a file
+cargo run -p fatadesk-cli -- --external \
+  --external-base-url https://api.example.com/v1 \
+  --external-model your-model-name "Click Save"
+```
+
+`FATADESK_EXTERNAL_BASE_URL` and `FATADESK_EXTERNAL_MODEL` may supply the
+URL and model, but setting them alone never enables external mode: the
+`--external` flag is required, and there is no silent fallback from local
+to external (or the reverse). `--external` and `--model` are mutually
+exclusive, and `--bench` is refused in external mode so a benchmark cannot
+bill your endpoint.
+
+What is sent to the endpoint: the command, command/UI locales, app name,
+window title, and each element's id, role, label, enabled, and selected
+flags. Element values are never sent — password values in particular —
+and neither is history. The API key is read from the environment only; it
+is never stored in a config file or printed.
+
+External mode is **not** offline or private, and usage cost is yours. The
+external model's output must match the same decision contract as
+Fata-Action and is validated strictly: malformed JSON, an invented
+element id, a password-field target, or typed text that is not an exact
+substring of your command all become an abstain, never an execute. The
+deterministic safety guard still runs on top of the external decision and
+cannot be bypassed by it — a delete the model calls "safe" still requires
+your confirmation. No performance claim is made for any external model;
+none has been measured here.
 
 ## Measured results (synthetic templates only)
 
@@ -112,10 +150,10 @@ quoted labels 1.0000.
 - Real-UI performance is unproven. Linux AT-SPI click/type is proven only
   headless under Xvfb (graphical desktop / Wayland untested). Windows UI
   Automation observe/type/click is proven in CI on a test window (password
-  typing rejected). No installer is included in this release; the NSIS
-  packaging script is in `packaging/windows/` and a built installer has not
-  yet been run on a real user's Windows PC.
-- No native graphical overlay yet; the CLI still defaults to the mock model;
+  typing rejected); the NSIS installer (637 KB) has not yet been run on a
+  real user's Windows PC.
+- No native graphical overlay yet; the CLI still defaults to the mock model
+  (external mode is opt-in and unmeasured; see above);
   ONNX Runtime must be bundled for a release build.
 - The decision head is the weak point (ask class 0.8054 on the locked test);
   confidence is not calibrated (see above).

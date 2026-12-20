@@ -8,6 +8,19 @@
 - `fatadesk-windows`: UI Automation role mapping.
 - `fatadesk-ui`: overlay state, confirmation, history, emergency stop.
 - `fatadesk-mcp`: stdio MCP server.
+- `fatadesk-external`: optional user-chosen external model
+  (OpenAI-compatible chat completions via `ureq`/rustls). Off unless the
+  CLI gets `--external`; base URL/model from flags or
+  `FATADESK_EXTERNAL_BASE_URL` / `FATADESK_EXTERNAL_MODEL`, API key from
+  `FATADESK_EXTERNAL_API_KEY` only (never a file, never logged). Request
+  payload: command, locales, app, window title, element
+  id/role/label/enabled/selected — no element values, no history.
+  Responses are schema-validated (`deny_unknown_fields`, target must be
+  observed, password target rejected, typed text must be a command
+  substring, confidence in 0..=1); any failure abstains. The core guard
+  runs unchanged on top. Tests include a local mock-server integration
+  test (`crates/fatadesk-external/tests/mock_server.rs`); no real key or
+  external network is used in tests.
 - `tools/`: Linux DOM/AT-SPI adapters, tokenizer and model training code,
   reference inference (`infer_fata_action.py`), evaluation helpers.
   Training/test datasets are not distributed with this repository.
@@ -47,6 +60,8 @@ iteration 3 training) or `--pointer-mode first` (iterations 1-2).
 
 - The model only selects a `target_id` from the runtime observation.
 - The safety guard lives outside the model and must not be bypassed by MCP/API.
+- External mode is explicit opt-in only (`--external`); never add a silent
+  fallback between the local and external model in either direction.
 - The locked test set is not used for training or repeated checkpoint selection.
 - Language, size, RAM, and latency claims must come from measurements of the
   final artifact.

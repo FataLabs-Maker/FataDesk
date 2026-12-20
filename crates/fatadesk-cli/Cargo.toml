@@ -8,4 +8,5 @@ description = "FataDesk command-line prototype"
 [dependencies]
 fatadesk-core = { path = "../fatadesk-core" }
 fatadesk-model = { path = "../fatadesk-model" }
+fatadesk-external = { path = "../fatadesk-external" }
 serde_json = "1"

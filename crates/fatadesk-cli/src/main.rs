@@ -1,4 +1,5 @@
 use fatadesk_core::{guard, mock_model, Element, ModelOutput, Observation, Role};
+use fatadesk_external::{predict_or_abstain, ExternalConfig};
 use fatadesk_model::{OnnxModel, PointerMode};
 use std::env;
 use std::fs;
@@ -45,6 +46,9 @@ struct Options {
     tokenizer_path: Option<PathBuf>,
     pointer_mode: PointerMode,
     ort_dylib: Option<PathBuf>,
+    external: bool,
+    external_base_url: Option<String>,
+    external_model: Option<String>,
     command_words: Vec<String>,
 }
 
@@ -61,6 +65,11 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             Err(_) => PointerMode::default(),
         },
         ort_dylib: env::var_os("ORT_DYLIB_PATH").map(PathBuf::from),
+        // External mode is opt-in only: setting the FATADESK_EXTERNAL_*
+        // environment variables alone never enables it.
+        external: false,
+        external_base_url: None,
+        external_model: None,
         command_words: Vec::new(),
     };
     let mut iter = args.iter();
@@ -72,6 +81,21 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         };
         match arg.as_str() {
             "--confirmed" => options.confirmed = true,
+            "--external" => options.external = true,
+            "--external-base-url" => {
+                options.external_base_url = Some(
+                    iter.next()
+                        .cloned()
+                        .ok_or("--external-base-url requires a URL")?,
+                )
+            }
+            "--external-model" => {
+                options.external_model = Some(
+                    iter.next()
+                        .cloned()
+                        .ok_or("--external-model requires a model name")?,
+                )
+            }
             "--bench" => options.bench = true,
             "--observation" => options.observation_path = Some(value("--observation")?),
             "--model" => options.model_path = Some(value("--model")?),
@@ -102,6 +126,36 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if options.external && options.model_path.is_some() {
+        eprintln!("--external and --model are mutually exclusive; pick one brain explicitly");
+        return ExitCode::FAILURE;
+    }
+    if options.external && options.bench {
+        eprintln!("--bench is refused in external mode: it would bill the user's endpoint");
+        return ExitCode::FAILURE;
+    }
+    let external_config = if options.external {
+        match ExternalConfig::from_cli_and_env(
+            options.external_base_url.clone(),
+            options.external_model.clone(),
+        ) {
+            Ok(config) => {
+                eprintln!(
+                    "External model mode: {} at {}. The command and element labels \
+                     will be sent to that endpoint (never element values or passwords). \
+                     This mode is not offline or private; usage cost is yours.",
+                    config.model, config.base_url
+                );
+                Some(config)
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
     let observation = if let Some(path) = &options.observation_path {
         match fs::read_to_string(path)
             .map_err(|e| e.to_string())
@@ -122,8 +176,9 @@ fn main() -> ExitCode {
         })
     };
 
-    // Default stays the mock model; the ONNX model is opt-in via
-    // --model / FATADESK_MODEL.
+    // Default stays local (mock demo, or the ONNX Fata-Action via
+    // --model / FATADESK_MODEL). External mode runs only with --external
+    // and never as a silent fallback.
     let mut onnx_model: Option<OnnxModel> = None;
     if let Some(model_path) = &options.model_path {
         let tokenizer_path = options
@@ -145,6 +200,13 @@ fn main() -> ExitCode {
     }
     let using_onnx = onnx_model.is_some();
     let mut predict = |observation: &Observation| -> Result<ModelOutput, String> {
+        if let Some(config) = &external_config {
+            let (output, error) = predict_or_abstain(config, observation);
+            if let Some(error) = error {
+                eprintln!("{error}; abstaining instead of executing");
+            }
+            return Ok(output);
+        }
         match &mut onnx_model {
             Some(model) => model.predict(observation).map_err(|e| e.to_string()),
             None => Ok(mock_model(observation)),
