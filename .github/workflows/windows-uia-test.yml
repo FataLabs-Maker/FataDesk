@@ -147,3 +147,17 @@ jobs:
             installer-test.log
             packaging/windows/FataDesk-Setup.exe
           if-no-files-found: ignore
+
+  media:
+    name: Windows media (voice/capture/takeover) compile check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check media, UI, agent, and Windows crates
+        shell: pwsh
+        run: |
+          cargo check -p fatadesk-media -p fatadesk-ui -p fatadesk-agent -p fatadesk-windows
+          if ($LASTEXITCODE -ne 0) { throw "cargo check failed" }
+          cargo test -p fatadesk-media -p fatadesk-agent -p fatadesk-ui
+          if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
