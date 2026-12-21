@@ -71,3 +71,79 @@ jobs:
             uia-observe.log
             uia-state.log
           if-no-files-found: ignore
+
+  overlay:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build overlay test harness
+        run: cargo build --release -p fatadesk-ui --bin fatadesk-overlay-test
+      - name: Approve, Reject, Emergency stop, and close in the real overlay
+        shell: pwsh
+        run: |
+          $exe = ".\target\release\fatadesk-overlay-test.exe"
+          foreach ($case in @("approve", "reject", "stop", "close")) {
+            $out = & $exe $case 2>&1 | Out-String
+            Write-Host $out
+            $out | Out-File -Append overlay-test.log
+            if ($LASTEXITCODE -ne 0) { throw "overlay case '$case' failed" }
+            if ($out -notmatch "PASS $case") { throw "overlay case '$case' did not report PASS" }
+          }
+      - name: Upload overlay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-overlay-evidence
+          path: overlay-test.log
+          if-no-files-found: ignore
+
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binaries
+        run: cargo build --release -p fatadesk-cli -p fatadesk-mcp -p fatadesk-windows
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          Copy-Item target\release\fatadesk-cli.exe packaging\windows\
+          Copy-Item target\release\fatadesk-mcp.exe packaging\windows\
+          Copy-Item target\release\fatadesk-windows-demo.exe packaging\windows\
+          Copy-Item README.md packaging\windows\
+          & "C:\Program Files (x86)\NSIS\makensis.exe" packaging\windows\fatadesk.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          Get-Item packaging\windows\FataDesk-Setup.exe | Format-List Name, Length
+      - name: Silent install, run installed CLI, silent uninstall
+        shell: pwsh
+        run: |
+          $setup = "packaging\windows\FataDesk-Setup.exe"
+          $dir = "C:\FataDeskTest"
+          $install = Start-Process $setup -ArgumentList "/S", "/D=$dir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "installer exit code $($install.ExitCode)" }
+          foreach ($file in @("fatadesk-cli.exe", "fatadesk-mcp.exe", "fatadesk-windows-demo.exe", "README.md", "Uninstall.exe")) {
+            if (-not (Test-Path "$dir\$file")) { throw "installed file missing: $file" }
+          }
+          $out = & "$dir\fatadesk-cli.exe" "Click Save" 2>&1 | Out-String
+          Write-Host $out
+          $out | Out-File installer-test.log
+          if ($LASTEXITCODE -ne 0) { throw "installed CLI failed" }
+          if ($out -notmatch "Guard") { throw "installed CLI did not print a guard decision" }
+          $uninstall = Start-Process "$dir\Uninstall.exe" -ArgumentList "/S" -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "uninstaller exit code $($uninstall.ExitCode)" }
+          Start-Sleep -Seconds 3
+          foreach ($file in @("fatadesk-cli.exe", "fatadesk-mcp.exe", "fatadesk-windows-demo.exe", "README.md", "Uninstall.exe")) {
+            if (Test-Path "$dir\$file") { throw "file left after uninstall: $file" }
+          }
+          "install/run/uninstall OK" | Out-File -Append installer-test.log
+      - name: Upload installer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-evidence
+          path: |
+            installer-test.log
+            packaging/windows/FataDesk-Setup.exe
+          if-no-files-found: ignore
