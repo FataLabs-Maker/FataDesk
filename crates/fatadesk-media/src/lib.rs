@@ -154,8 +154,27 @@ pub fn transcribe(engine: &SttEngine, wav_path: &Path, locale: &str) -> Result<S
             if !command_line.contains("{locale}") {
                 args.push(locale.to_string());
             }
-            let output = Command::new(program)
-                .args(&args)
+            // Windows cannot execute .bat/.cmd scripts directly; route
+            // them through cmd.exe so batch-file STT engines work there.
+            #[cfg(windows)]
+            let mut command = if program.to_ascii_lowercase().ends_with(".bat")
+                || program.to_ascii_lowercase().ends_with(".cmd")
+            {
+                let mut cmd = Command::new("cmd");
+                cmd.arg("/C").arg(program).args(&args);
+                cmd
+            } else {
+                let mut cmd = Command::new(program);
+                cmd.args(&args);
+                cmd
+            };
+            #[cfg(not(windows))]
+            let mut command = {
+                let mut cmd = Command::new(program);
+                cmd.args(&args);
+                cmd
+            };
+            let output = command
                 .output()
                 .map_err(|e| format!("local speech-to-text engine failed to start: {e}"))?;
             if !output.status.success() {
@@ -923,7 +942,13 @@ mod tests {
         // This proves the pipeline, not speech recognition quality.
         let wav = std::env::temp_dir().join("fatadesk-media-stt.wav");
         write_wav_pcm16(&wav, 16_000, &vec![100i16; 8_000]).unwrap();
+        #[cfg(windows)]
+        let script = std::env::temp_dir().join("fatadesk-fake-stt.bat");
+        #[cfg(not(windows))]
         let script = std::env::temp_dir().join("fatadesk-fake-stt.sh");
+        #[cfg(windows)]
+        std::fs::write(&script, "@echo off\r\necho Klik Simpan\r\n").unwrap();
+        #[cfg(not(windows))]
         std::fs::write(&script, "#!/bin/sh\necho \"Klik Simpan\"\n").unwrap();
         #[cfg(unix)]
         {
