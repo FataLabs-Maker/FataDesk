@@ -5,7 +5,8 @@
 > metrics are on synthetic template data only, real-UI performance is
 > unproven, locked test v4 decision accuracy is 0.9480 and risk 0.9850, the
 > confirmation guard is mandatory, the Windows installer is untested on a
-> real user's PC, there is no native graphical overlay yet, and the CLI
+> real user's PC, the graphical overlay is Linux-only and proven only
+> headless, and the CLI
 > defaults to a mock model. Do not rely on FataDesk to operate a real desktop
 > unattended.
 
@@ -41,9 +42,11 @@ not distributed.
   (OpenAI-compatible chat completions). Off by default; see below.
 - `crates/fatadesk-linux` / `crates/fatadesk-windows` — AT-SPI and UI
   Automation adapters (observe, click, type).
-- `crates/fatadesk-ui` — overlay state, confirmation, history, emergency stop
-  (state logic; no native graphical overlay yet).
-- `crates/fatadesk-mcp` — stdio MCP server exposing the decision tool.
+- `crates/fatadesk-ui` — overlay state, terminal/overlay confirmation,
+  history, emergency stop. The Linux graphical overlay window is
+  `tools/fatadesk_overlay.py` (GTK 3).
+- `crates/fatadesk-mcp` — stdio MCP server: decision tool by default,
+  plus an opt-in execution tool on the same agent loop (see below).
 - `tools/` — reference inference (`infer_fata_action.py`), training code,
   Linux adapters, and evaluation helpers. Datasets are not included.
 - `data/languages.json` — the 50 template locales used in training data.
@@ -111,8 +114,45 @@ Verified headless on Linux (GTK test app under Xvfb): mock, external
 (mock server), and local ONNX brains each performed a real click, typing
 into a text field worked, and a delete click was blocked pending
 confirmation for both the mock and external brains. A real graphical
-desktop/Wayland and a real Windows PC are still untested, and there is
-still no native graphical overlay.
+desktop/Wayland and a real Windows PC are still untested.
+
+### Graphical overlay confirmation (`--overlay`, Linux)
+
+Add `--overlay` to `--execute` to confirm dangerous actions in a small
+always-on-top GTK window (status, exact confirmation text, Approve /
+Reject / Emergency stop buttons, recent history) instead of the
+terminal: `cargo run -p fatadesk-cli -- --execute --overlay "Klik Hapus"`.
+Reject, timeout (60 s), or closing the window means nothing executes;
+Emergency stop also creates the `FATADESK_EMERGENCY_STOP_FILE`. Without
+`--overlay` behavior is unchanged. Verified headless under Xvfb: the
+overlay rendered, Approve executed a delete click, Reject and Emergency
+stop did not. Windows has the same interface but no verified native
+renderer yet, so overlay confirmation there rejects (use the terminal).
+
+## MCP server
+
+`fatadesk-mcp` speaks MCP over stdio. By default it exposes only
+`fatadesk_decide` (decision, never executes). Start it with
+`--allow-execute` to also expose `fatadesk_execute`, which runs one real
+agent step on the same loop as the CLI (observe, brain, guard, human
+confirmation, adapter, observe again):
+
+```bash
+cargo run -p fatadesk-mcp -- --allow-execute            # mock brain
+cargo run -p fatadesk-mcp -- --allow-execute --overlay \
+  --model fata-action.onnx --tokenizer fata-action-tokenizer.model
+cargo run -p fatadesk-mcp -- --allow-execute --external \
+  --external-base-url https://api.example.com/v1 --external-model your-model
+```
+
+Dangerous/confirm actions require a human at the server's own terminal
+(`/dev/tty`) or, with `--overlay`, in the graphical overlay. The calling
+MCP client cannot approve its own dangerous action; with no terminal
+available the action is refused. Password targets are rejected, and the
+emergency stop file and local history apply as in the CLI. Verified
+headless under Xvfb with the mock brain: execute clicked Save for real,
+a delete without human confirmation did not execute, and overlay
+Approve/Reject/Emergency-stop behaved as above.
 
 ## Optional external model mode
 
@@ -195,7 +235,9 @@ quoted labels 1.0000.
   a test window (password typing rejected) and the Windows adapter plus
   agent loop cross-compile, but the loop has not run on a real Windows
   PC; the NSIS installer (637 KB) has not yet been run on one either.
-- No native graphical overlay yet; the CLI still defaults to the mock model
+- The graphical overlay is Linux GTK only and proven only headless under
+  Xvfb; no verified Windows overlay renderer yet. The CLI still defaults
+  to the mock model
   (external mode is opt-in and unmeasured; see above);
   ONNX Runtime must be bundled for a release build.
 - The decision head is the weak point (ask class 0.8054 on the locked test);

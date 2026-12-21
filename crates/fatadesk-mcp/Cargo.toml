@@ -7,5 +7,15 @@ description = "MCP server for FataDesk"
 
 [dependencies]
 fatadesk-core = { path = "../fatadesk-core" }
+fatadesk-agent = { path = "../fatadesk-agent" }
+fatadesk-ui = { path = "../fatadesk-ui" }
+fatadesk-model = { path = "../fatadesk-model" }
+fatadesk-external = { path = "../fatadesk-external" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fatadesk-linux = { path = "../fatadesk-linux" }
+
+[target.'cfg(windows)'.dependencies]
+fatadesk-windows = { path = "../fatadesk-windows" }

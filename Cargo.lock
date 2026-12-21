@@ -269,7 +269,13 @@ dependencies = [
 name = "fatadesk-mcp"
 version = "0.1.0"
 dependencies = [
+ "fatadesk-agent",
  "fatadesk-core",
+ "fatadesk-external",
+ "fatadesk-linux",
+ "fatadesk-model",
+ "fatadesk-ui",
+ "fatadesk-windows",
  "serde",
  "serde_json",
 ]

@@ -125,6 +125,9 @@ def main():
     parser.add_argument("--tokenizer", type=Path,
                         default=ROOT / "data/generated/fata-action-tokenizer.model")
     parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--pointer-loss-weight", type=float, default=3.0)
+    parser.add_argument("--decision-loss-weight", type=float, default=1.0)
+    parser.add_argument("--risk-loss-weight", type=float, default=1.0)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--limit", type=int, default=None,
@@ -308,10 +311,14 @@ def main():
                 out = model(input_ids, mask)
                 pooled = pooled_pointer(out["pointer"],
                                         labels["segment_ids"], max_elements)
-                loss = (3.0 * loss_fn(pooled, labels["pointer"])
+                loss = (args.pointer_loss_weight
+                        * loss_fn(pooled, labels["pointer"])
+                        + args.decision_loss_weight
+                        * loss_fn(out["decision"], labels["decision"])
+                        + args.risk_loss_weight
+                        * loss_fn(out["risk"], labels["risk"])
                         + sum(loss_fn(out[k], labels[k])
-                              for k in ("action", "decision", "risk",
-                                        "span_start", "span_end")))
+                              for k in ("action", "span_start", "span_end")))
             optimizer.zero_grad()
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)

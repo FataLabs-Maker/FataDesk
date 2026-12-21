@@ -15,7 +15,12 @@
 - `fatadesk-windows`: UI Automation adapter (observe/click/type),
   implements `DesktopAdapter` on the Windows target.
 - `fatadesk-ui`: overlay state, confirmation, history, emergency stop.
-- `fatadesk-mcp`: stdio MCP server.
+- `fatadesk-mcp`: stdio MCP server; `fatadesk_execute` exists only with
+  `--allow-execute`, confirms with a human at the server terminal
+  (`/dev/tty`) or `--overlay` window, never via the MCP client.
+- `tools/fatadesk_overlay.py`: Linux GTK overlay (status, confirmation,
+  emergency stop, recent history); exit 0 approve, 1 reject/timeout,
+  2 emergency stop. Driven by `fatadesk_ui::overlay_confirm`.
 - `fatadesk-external`: optional user-chosen external model
   (OpenAI-compatible chat completions via `ureq`/rustls). Off unless the
   CLI gets `--external`; base URL/model from flags or

@@ -2,7 +2,7 @@ use fatadesk_agent::run_step;
 use fatadesk_core::{guard, mock_model, Decision, Element, ModelOutput, Observation, Role};
 use fatadesk_external::{predict_or_abstain, ExternalConfig};
 use fatadesk_model::{OnnxModel, PointerMode};
-use fatadesk_ui::{EmergencyStop, LocalHistory};
+use fatadesk_ui::{overlay_confirm, EmergencyStop, LocalHistory};
 use std::env;
 use std::fs;
 use std::io::{BufRead, Write};
@@ -44,6 +44,7 @@ fn demo(command: String) -> Observation {
 struct Options {
     confirmed: bool,
     execute: bool,
+    overlay: bool,
     locale: String,
     bench: bool,
     observation_path: Option<PathBuf>,
@@ -61,6 +62,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         confirmed: false,
         execute: false,
+        overlay: false,
         locale: "id".to_string(),
         bench: false,
         observation_path: None,
@@ -91,6 +93,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             // Real execution is opt-in only; without this flag the CLI
             // never clicks or types on a real window.
             "--execute" => options.execute = true,
+            // Graphical overlay confirmation instead of the terminal.
+            "--overlay" => options.overlay = true,
             "--locale" => {
                 options.locale = iter.next().cloned().ok_or("--locale requires a locale")?
             }
@@ -328,9 +332,14 @@ fn run_execute(
     let history_path = env::var_os("FATADESK_HISTORY")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("fatadesk-history.jsonl"));
-    let history = LocalHistory::new(history_path);
+    let history = LocalHistory::new(&history_path);
 
+    let overlay_emergency = emergency.clone();
+    let overlay_history = history_path.clone();
     let mut confirmer = |text: &str| -> bool {
+        if options.overlay {
+            return overlay_confirm(text, Some(&overlay_history), &overlay_emergency);
+        }
         println!("{text}");
         print!("Type yes to execute this action: ");
         let _ = std::io::stdout().flush();

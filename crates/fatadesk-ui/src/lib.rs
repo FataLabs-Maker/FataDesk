@@ -1,8 +1,9 @@
 //! Overlay state, confirmation, local history, and emergency stop.
 //!
-//! Native Windows/Linux graphical rendering comes later; the safety logic
-//! and displayed text are tested here so the graphical UI cannot change
-//! the rules.
+//! The Linux graphical overlay is `tools/fatadesk_overlay.py` (GTK 3),
+//! driven through `overlay_confirm`; the safety logic and displayed text
+//! live here so the graphical UI cannot change the rules. Windows has the
+//! same interface but no verified native renderer yet.
 
 use fatadesk_core::{Decision, ModelOutput, Observation, Risk};
 use serde::{Deserialize, Serialize};
@@ -146,6 +147,100 @@ pub fn confirmation_text(observation: &Observation, output: &ModelOutput) -> Str
         output.text.as_deref().unwrap_or("-"),
         observation.command
     )
+}
+
+/// Ask the human on the server's own terminal (`/dev/tty` on Linux,
+/// `CONIN$`/`CONOUT$` on Windows), never on stdin/stdout. This matters for
+/// the MCP server: its stdin/stdout are the protocol pipe, so the calling
+/// agent cannot approve its own dangerous action. No terminal = reject.
+pub fn terminal_confirm(text: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    let (reader, writer) = ("/dev/tty", "/dev/tty");
+    #[cfg(windows)]
+    let (reader, writer) = ("CONIN$", "CONOUT$");
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let (reader, writer) = ("", "");
+    let Ok(mut out) = OpenOptions::new().write(true).open(writer) else {
+        return false;
+    };
+    if writeln!(out, "{text}\nType yes to execute this action:").is_err() {
+        return false;
+    }
+    let _ = out.flush();
+    let Ok(file) = fs::File::open(reader) else {
+        return false;
+    };
+    let mut line = String::new();
+    if io::BufRead::read_line(&mut io::BufReader::new(file), &mut line).is_err() {
+        return false;
+    }
+    line.trim().eq_ignore_ascii_case("yes")
+}
+
+/// Ask the human in the native graphical overlay (Linux GTK window in
+/// `tools/fatadesk_overlay.py`; path overridable with
+/// `FATADESK_OVERLAY_SCRIPT`, interpreter with `FATADESK_PYTHON`).
+/// Approve = true; Reject, timeout, window close, missing toolkit, or
+/// Emergency stop = false (emergency also trips `emergency`). On
+/// non-Linux platforms the same interface exists but returns false until
+/// a native renderer is built and verified there.
+pub fn overlay_confirm(
+    text: &str,
+    history_path: Option<&Path>,
+    emergency: &EmergencyStop,
+) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        let script = std::env::var_os("FATADESK_OVERLAY_SCRIPT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("tools/fatadesk_overlay.py"));
+        let python = std::env::var_os("FATADESK_PYTHON")
+            .unwrap_or_else(|| std::ffi::OsString::from("python3"));
+        let mut command = Command::new(python);
+        command
+            .arg(&script)
+            .arg("--confirm-text")
+            .arg(text)
+            .arg("--timeout")
+            .arg("60")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit());
+        if let Some(path) = history_path {
+            command.arg("--history").arg(path);
+        }
+        let Ok(mut child) = command.spawn() else {
+            return false;
+        };
+        let deadline = Instant::now() + Duration::from_secs(70);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => match status.code() {
+                    Some(0) => return true,
+                    Some(2) => {
+                        emergency.stop();
+                        return false;
+                    }
+                    _ => return false,
+                },
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(_) => return false,
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (text, history_path, emergency);
+        false
+    }
 }
 
 #[cfg(test)]

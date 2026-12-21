@@ -36,7 +36,21 @@ real action.
 Steps are recorded in a local history file (`FATADESK_HISTORY`, default
 `fatadesk-history.jsonl`) that you can delete. To halt execution, set
 `FATADESK_EMERGENCY_STOP_FILE` to a path and create that file. There is
-no graphical overlay yet; confirmation happens in the terminal.
+confirmation happens in the terminal. On Linux, add `--overlay` to
+confirm in a small graphical window instead (Approve / Reject /
+Emergency stop; reject or timeout cancels):
+
+```bash
+./fatadesk-cli --execute --overlay "Klik Hapus"
+```
+
+## MCP server
+
+Other agents can call FataDesk over MCP (stdio). By default the server
+only decides and never executes. Start it with `--allow-execute` to let
+it run one real step per `fatadesk_execute` call; dangerous actions
+still need you to confirm at the server terminal (or `--overlay`
+window) — the calling agent cannot approve its own dangerous action.
 
 ## Optional external model
 
