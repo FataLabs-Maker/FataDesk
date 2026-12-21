@@ -1,0 +1,73 @@
+name: Windows UIA adapter test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  uia:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build adapter demo
+        run: cargo build --release -p fatadesk-windows
+      - name: Observe, type, and click in a real Windows window
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $exe = ".\target\release\fatadesk-windows-demo.exe"
+          $state = Join-Path $env:RUNNER_TEMP "fatadesk-uia-state.txt"
+          if (Test-Path $state) { Remove-Item $state }
+
+          $app = Start-Process pwsh -WindowStyle Hidden -PassThru -ArgumentList @(
+            "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", "examples\windows_uia_test_app.ps1",
+            "-StatePath", $state
+          )
+          try {
+            Start-Sleep -Seconds 5
+
+            $observe = & $exe observe 2>&1 | Out-String
+            $observe | Tee-Object -FilePath uia-observe.log
+            if ($LASTEXITCODE -ne 0) { throw "observe failed" }
+            foreach ($expected in @("Judul", "Kata Sandi", "PasswordField", "Simpan", "Hapus")) {
+              if ($observe -notmatch [regex]::Escape($expected)) {
+                throw "element '$expected' not found in observation"
+              }
+            }
+            if ($observe -match "rahasia-uji-jangan-terbaca") {
+              throw "password value leaked into observation"
+            }
+
+            & $exe type Judul "Halo FataDesk"
+            if ($LASTEXITCODE -ne 0) { throw "typing into Judul failed" }
+
+            & $exe type "Kata Sandi" "percobaan"
+            if ($LASTEXITCODE -eq 0) { throw "typing into the password field should have been rejected" }
+
+            & $exe click Simpan
+            if ($LASTEXITCODE -ne 0) { throw "clicking Simpan failed" }
+            Start-Sleep -Seconds 2
+
+            if (-not (Test-Path $state)) { throw "state file not written after clicking Simpan" }
+            $result = Get-Content $state -Raw
+            $result | Tee-Object -FilePath uia-state.log
+            if ($result -notmatch "simpan=1") { throw "simpan state is not 1: $result" }
+            if ($result -notmatch "hapus=0") { throw "hapus state is not 0: $result" }
+            if ($result -notmatch "judul=Halo FataDesk") { throw "title was not typed: $result" }
+            if ($result -match "rahasia-uji") { throw "password leaked into state file" }
+          }
+          finally {
+            if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
+      - name: Upload UIA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-uia-evidence
+          path: |
+            uia-observe.log
+            uia-state.log
+          if-no-files-found: ignore
