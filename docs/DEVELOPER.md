@@ -82,3 +82,15 @@ iteration 3 training) or `--pointer-mode first` (iterations 1-2).
   final artifact.
 - Windows must be tested on a real Windows PC; graphical Linux must be tested
   per compositor, especially Wayland.
+
+- `fatadesk-media`: push-to-talk recording (ffmpeg Pulse/ALSA on Linux,
+  waveIn on Windows), local-command / external-opt-in speech-to-text,
+  screen capture (X11 helper `tools/fatadesk_capture.py`, GDI on
+  Windows; Wayland capture is an honest error, not a fake image), PNG
+  encoding, and the physical takeover watch. Screenshots are only sent
+  in explicit vision-external mode; audio only in explicit
+  stt-external mode. Never add silent fallbacks between local and
+  external routes.
+- Multi-step tasks live in `fatadesk_agent::run_task` (bounded budget,
+  re-observe each step, same guard/confirmation per step). Planner
+  history is sent only in external task mode.

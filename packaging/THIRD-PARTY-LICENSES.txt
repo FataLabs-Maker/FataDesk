@@ -1,0 +1,23 @@
+FataDesk third-party components in the local bundle
+====================================================
+
+FataDesk itself and the Fata-Action model: Apache License 2.0
+(see LICENSE in this package).
+
+ONNX Runtime (libonnxruntime.so / onnxruntime.dll, bundled beside the
+executables): MIT License, Copyright (c) Microsoft Corporation.
+Full text: https://github.com/microsoft/onnxruntime/blob/main/LICENSE
+
+Rust crates linked into the binaries (serde, serde_json, ureq/rustls,
+ort, sentencepiece, windows, and their transitive dependencies) are
+under MIT and/or Apache-2.0 licenses; see each crate's package metadata
+in Cargo.lock of the source repository.
+
+No speech-to-text model or engine is bundled. If you configure a local
+speech engine with --stt-cmd, its own license applies to that engine and
+its model. External model / transcription / vision endpoints are chosen
+by you and governed by that provider's terms.
+
+Python helper scripts in tools/ are part of FataDesk (Apache-2.0) and
+use the system Python 3 with PyGObject/GTK 3 (LGPL) where available;
+those system libraries are not bundled.

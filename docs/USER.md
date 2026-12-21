@@ -87,3 +87,19 @@ becomes "do nothing", never a click.
 
 Target: 50 locales. Official support for each language is only announced
 after the per-language accuracy gate and translation audit pass.
+
+## Hybrid brains, voice, tasks, vision, HUD
+
+`--brain local` is the default (Fata-Action on this machine, offline).
+`--brain external` and `--brain vision-external` are explicit opt-ins;
+vision sends a screenshot to your chosen endpoint every step and the HUD
+shows VISION ON. Voice commands are push-to-talk (`--voice` or
+`--voice-wav`) with a local speech engine you install
+(`--stt-cmd 'engine {wav} {locale}'`); no speech model is bundled, and
+external transcription is the separate `--stt-external` opt-in. The
+transcript is shown before execution. Multi-step tasks use
+`--task --max-steps N "goal"` with an external planner, or
+`--steps "step; step"` with the local model deciding one action per
+step. `--hud` shows live status; moving the mouse, pressing a key, or
+the HUD Stop button takes over and stops the agent. See the README for
+the full privacy notes and limits.

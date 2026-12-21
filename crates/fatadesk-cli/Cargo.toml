@@ -12,6 +12,7 @@ fatadesk-external = { path = "../fatadesk-external" }
 serde_json = "1"
 fatadesk-agent = { path = "../fatadesk-agent" }
 fatadesk-ui = { path = "../fatadesk-ui" }
+fatadesk-media = { path = "../fatadesk-media" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 fatadesk-linux = { path = "../fatadesk-linux" }

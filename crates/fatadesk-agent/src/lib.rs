@@ -13,7 +13,7 @@
 //! with no adapter action.
 
 use fatadesk_core::{guard, ActionKind, Decision, Element, GuardError, ModelOutput, Observation};
-use fatadesk_ui::{confirmation_text, EmergencyStop, HistoryEntry, LocalHistory};
+use fatadesk_ui::{confirmation_text, EmergencyStop, HistoryEntry, HudPhase, HudState, LocalHistory};
 use std::fmt::Display;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -106,6 +106,23 @@ pub fn run_step<A: DesktopAdapter>(
     emergency: &EmergencyStop,
     history: Option<&LocalHistory>,
 ) -> StepReport {
+    run_step_with_history(adapter, command, command_locale, &[], brain, confirmer, emergency, history)
+}
+
+/// Like `run_step`, but the observation carries summaries of earlier task
+/// steps so a planner brain can decide the next action. The local
+/// Fata-Action model ignores history; it stays one action per step.
+#[allow(clippy::too_many_arguments)]
+pub fn run_step_with_history<A: DesktopAdapter>(
+    adapter: &A,
+    command: &str,
+    command_locale: &str,
+    step_history: &[String],
+    brain: &mut dyn FnMut(&Observation) -> Result<ModelOutput, String>,
+    confirmer: &mut dyn FnMut(&str) -> bool,
+    emergency: &EmergencyStop,
+    history: Option<&LocalHistory>,
+) -> StepReport {
     let mut report = StepReport::new("not executed");
     if emergency.is_stopped() {
         report.reason = "emergency stop is active; nothing executed".to_string();
@@ -119,6 +136,8 @@ pub fn run_step<A: DesktopAdapter>(
             return report;
         }
     };
+    let mut observation = observation;
+    observation.history = step_history.to_vec();
     report.observation = Some(observation.clone());
 
     let output = match brain(&observation) {
@@ -236,6 +255,120 @@ pub fn run_step<A: DesktopAdapter>(
         }
     }
     record(history, &report);
+    report
+}
+
+
+/// Outcome of a bounded multi-step task.
+#[derive(Debug, Clone)]
+pub struct TaskReport {
+    pub steps: Vec<StepReport>,
+    pub completed: bool,
+    pub reason: String,
+}
+
+/// Run a bounded multi-step task: observe -> decide -> guard -> confirm
+/// -> execute -> re-observe, repeated at most `max_steps` times.
+///
+/// Two honest modes share this loop:
+/// - Planner mode (`explicit_steps` is `None`): the brain sees the goal
+///   plus summaries of earlier steps and decides each next action. This
+///   is meant for a user-chosen external model; the local Fata-Action
+///   model cannot plan like an LLM and is not claimed to.
+/// - Explicit-steps mode: the user supplied the step commands; the brain
+///   (local Fata-Action by default) decides one action per step.
+///
+/// The loop stops when the brain reports Done, asks, or abstains, when a
+/// confirmation is rejected, when the guard blocks, when the emergency
+/// stop / physical takeover trips, or when the step budget runs out.
+/// Every step passes the same guard and dangerous-action confirmation as
+/// a single step; a planner can never approve its own action.
+#[allow(clippy::too_many_arguments)]
+pub fn run_task<A: DesktopAdapter>(
+    adapter: &A,
+    goal: &str,
+    command_locale: &str,
+    max_steps: u32,
+    explicit_steps: Option<&[String]>,
+    brain: &mut dyn FnMut(&Observation) -> Result<ModelOutput, String>,
+    confirmer: &mut dyn FnMut(&str) -> bool,
+    emergency: &EmergencyStop,
+    history: Option<&LocalHistory>,
+    status: &mut dyn FnMut(&HudState),
+) -> TaskReport {
+    let budget = match explicit_steps {
+        Some(steps) => (steps.len() as u32).min(max_steps.max(1)),
+        None => max_steps.max(1),
+    };
+    let mut report = TaskReport { steps: Vec::new(), completed: false, reason: String::new() };
+    let mut summaries: Vec<String> = Vec::new();
+    for index in 0..budget {
+        if emergency.is_stopped() {
+            report.reason = "stopped by user takeover or emergency stop".to_string();
+            let mut hud = HudState::new(HudPhase::Stopped, report.reason.clone());
+            hud.step = index;
+            hud.max_steps = budget;
+            status(&hud);
+            return report;
+        }
+        let command = match explicit_steps {
+            Some(steps) => steps[index as usize].clone(),
+            None => goal.to_string(),
+        };
+        let mut hud = HudState::new(
+            if explicit_steps.is_some() { HudPhase::Step } else { HudPhase::Planning },
+            command.clone(),
+        );
+        hud.step = index + 1;
+        hud.max_steps = budget;
+        status(&hud);
+        let step = run_step_with_history(
+            adapter, &command, command_locale, &summaries, brain, confirmer, emergency, history,
+        );
+        let decision = step.decision;
+        let executed = step.executed;
+        let reason = step.reason.clone();
+        let action = step.output.as_ref().map(|o| format!("{:?}", o.action)).unwrap_or_else(|| "None".into());
+        let target = step.output.as_ref().and_then(|o| o.target_id).map(|id| id.to_string()).unwrap_or_else(|| "-".into());
+        summaries.push(format!("step {}: {command} -> {action} target {target}: {reason}", index + 1));
+        report.steps.push(step);
+        match decision {
+            Some(Decision::Done) => {
+                report.completed = true;
+                report.reason = "brain reported the task done".to_string();
+                break;
+            }
+            Some(Decision::Ask) => {
+                report.reason = "brain asked for clarification; task paused".to_string();
+                break;
+            }
+            Some(Decision::Abstain) => {
+                report.reason = "brain abstained; task stopped".to_string();
+                break;
+            }
+            _ if executed => {
+                if explicit_steps.is_some() && index + 1 == budget {
+                    report.completed = true;
+                    report.reason = "all explicit steps executed".to_string();
+                }
+                continue;
+            }
+            _ => {
+                report.reason = format!("step did not execute: {reason}");
+                break;
+            }
+        }
+    }
+    if report.reason.is_empty() {
+        report.reason = format!("step budget of {budget} reached without a done decision");
+    }
+    let mut hud = HudState::new(
+        if report.completed { HudPhase::Done } else { HudPhase::Stopped },
+        report.reason.clone(),
+    );
+    hud.step = report.steps.len() as u32;
+    hud.max_steps = budget;
+    status(&hud);
     report
 }
 
@@ -400,5 +533,63 @@ mod tests {
         );
         assert!(!report.executed);
         assert!(adapter.clicks.borrow().is_empty());
+    }
+
+    #[test]
+    fn multi_step_planner_runs_until_done_and_respects_budget() {
+        let adapter = FakeAdapter::default();
+        let emergency = EmergencyStop::default();
+        let mut calls = 0;
+        let report = run_task(
+            &adapter, "Simpan dua kali", "id", 5, None,
+            &mut |obs| {
+                calls += 1;
+                // Planner sees earlier step summaries.
+                if calls == 2 { assert_eq!(obs.history.len(), 1); }
+                Ok(if calls < 3 { output(1, Decision::Execute) } else {
+                    ModelOutput { action: ActionKind::Done, target_id: None, text: None, key: None,
+                        risk: Risk::Safe, decision: Decision::Done, confidence: 0.99 }
+                })
+            },
+            &mut |_| false, &emergency, None, &mut |_| {},
+        );
+        assert!(report.completed, "{}", report.reason);
+        assert_eq!(*adapter.clicks.borrow(), vec![1, 1]);
+
+        // Budget: a brain that never finishes is cut off.
+        let adapter = FakeAdapter::default();
+        let report = run_task(
+            &adapter, "loop", "id", 2, None,
+            &mut |_| Ok(output(1, Decision::Execute)),
+            &mut |_| false, &emergency, None, &mut |_| {},
+        );
+        assert!(!report.completed);
+        assert_eq!(report.steps.len(), 2);
+    }
+
+    #[test]
+    fn explicit_steps_and_takeover_stop() {
+        let adapter = FakeAdapter::default();
+        let emergency = EmergencyStop::default();
+        let steps = vec!["Klik Simpan".to_string(), "Klik Simpan".to_string()];
+        let report = run_task(
+            &adapter, "goal", "id", 5, Some(&steps),
+            &mut |_| Ok(output(1, Decision::Execute)),
+            &mut |_| false, &emergency, None, &mut |_| {},
+        );
+        assert!(report.completed, "{}", report.reason);
+        assert_eq!(adapter.clicks.borrow().len(), 2);
+
+        // Takeover (emergency stop tripped between steps) halts the task.
+        let adapter = FakeAdapter::default();
+        let emergency = EmergencyStop::default();
+        let trip = emergency.clone();
+        let report = run_task(
+            &adapter, "goal", "id", 5, None,
+            &mut |_| { trip.stop(); Ok(output(1, Decision::Execute)) },
+            &mut |_| false, &emergency, None, &mut |_| {},
+        );
+        assert!(!report.completed);
+        assert!(adapter.clicks.borrow().is_empty(), "takeover must block execution");
     }
 }

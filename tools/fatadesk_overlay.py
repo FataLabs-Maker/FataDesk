@@ -13,6 +13,12 @@ Modes:
                         2 = emergency stop pressed (also creates the
                         FATADESK_EMERGENCY_STOP_FILE when set).
   --status TEXT         Show status + history until closed (exit 0).
+  --hud-file PATH       Live HUD: poll a HudState JSON file written by the
+                        agent loop (listening/transcribing/planning/step/
+                        confirmation/vision/stopped), show the transcript
+                        and a VISION ON indicator, always offer Stop.
+                        The window is click-through except the Stop
+                        button where the platform allows input shaping.
 
 Options: --history PATH (JSONL, last 5 shown), --timeout SECONDS
 (confirmation only; default 60, timeout means reject).
@@ -58,6 +64,8 @@ def main():
     parser.add_argument("--status", default="FataDesk ready")
     parser.add_argument("--history", default=os.environ.get("FATADESK_HISTORY"))
     parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument("--hud-file", default=None)
+    parser.add_argument("--stop-file", default=os.environ.get("FATADESK_EMERGENCY_STOP_FILE"))
     args = parser.parse_args()
 
     result = {"code": 1 if args.confirm_text else 0}
@@ -102,7 +110,7 @@ def main():
             GLib.timeout_add(int(args.timeout * 1000), lambda: finish(1))
 
     def emergency(_button):
-        stop_file = os.environ.get("FATADESK_EMERGENCY_STOP_FILE")
+        stop_file = args.stop_file or os.environ.get("FATADESK_EMERGENCY_STOP_FILE")
         if stop_file:
             try:
                 with open(stop_file, "w", encoding="utf-8") as handle:
@@ -116,8 +124,44 @@ def main():
     buttons.pack_start(stop, True, True, 0)
     box.pack_start(buttons, False, False, 0)
 
+    if args.hud_file:
+        def poll_hud():
+            try:
+                with open(args.hud_file, encoding="utf-8") as handle:
+                    hud = json.load(handle)
+            except (OSError, ValueError):
+                return True
+            phase = str(hud.get("phase", "")).replace("_", " ")
+            lines = [f"FataDesk HUD: {phase}"]
+            if hud.get("max_steps"):
+                lines.append(f"Step {hud.get('step', 0)}/{hud['max_steps']}")
+            if hud.get("vision_active"):
+                lines.append("VISION ON - screen is sent to the external model you enabled")
+            if hud.get("transcript"):
+                lines.append(f'Heard: "{hud["transcript"]}"')
+            if hud.get("detail"):
+                lines.append(str(hud["detail"]))
+            lines.append("Move the mouse, press a key, or press Stop to take over.")
+            status.set_text("\n".join(lines))
+            return True
+
+        poll_hud()
+        GLib.timeout_add(200, poll_hud)
+
     win.connect("destroy", lambda _w: finish(result["code"]))
     win.show_all()
+    if args.hud_file and not args.confirm_text:
+        # Click-through HUD: only the Stop button receives input, where
+        # the platform supports input shaping (X11). Failure is fine:
+        # the small always-on-top window simply stays clickable.
+        try:
+            import cairo
+
+            alloc = stop.get_allocation()
+            region = cairo.Region(cairo.RectangleInt(alloc.x, alloc.y, alloc.width, alloc.height))
+            win.get_window().input_shape_combine_region(region, 0, 0)
+        except Exception:  # noqa: BLE001 - shaping is best-effort
+            pass
     Gtk.main()
     return result["code"]
 

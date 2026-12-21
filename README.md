@@ -45,6 +45,9 @@ not distributed.
 - `crates/fatadesk-ui` — overlay state, terminal/overlay confirmation,
   history, emergency stop. Graphical overlay: `tools/fatadesk_overlay.py`
   (GTK 3) on Linux, native Win32 window on Windows.
+- `crates/fatadesk-media` — push-to-talk voice recording, local/external
+  speech-to-text interface, screen capture, and the physical takeover
+  watch (mouse/keyboard activity stops the agent).
 - `crates/fatadesk-mcp` — stdio MCP server: decision tool by default,
   plus an opt-in execution tool on the same agent loop (see below).
 - `tools/` — reference inference (`infer_fata_action.py`), training code,
@@ -132,6 +135,104 @@ cross-compiles, but has not been run on a real Windows PC yet. If the
 overlay cannot be shown at all, confirmation falls back to the
 terminal; an explicit Reject never falls back.
 
+## Hybrid brains, voice, multi-step tasks, screen vision, HUD
+
+One explicit brain choice, never a silent fallback:
+
+```bash
+--brain local            # default: Fata-Action on this machine (offline)
+--brain external         # user-chosen OpenAI-compatible model (opt-in)
+--brain vision-external  # external model + screenshot each step (opt-in)
+--brain mock             # adapter testing only
+```
+
+### Voice commands (push-to-talk)
+
+`--voice` records the microphone only while recording
+(`--voice-seconds`, default 5; ffmpeg PulseAudio/ALSA on Linux, native
+waveIn on Windows); `--voice-wav file.wav` uses a file instead. There is
+no always-listening mode. The transcript is printed and shown in the HUD
+before anything executes, and dangerous actions still ask confirmation.
+
+Transcription is **local by default** through an engine you install and
+choose, for example a Whisper-family CLI with a model whose license and
+language support you have verified:
+
+```bash
+cargo run -p fatadesk-cli -- --execute --hud --voice \
+  --stt-cmd 'your-stt-engine {wav} {locale}' --locale id
+# or: export FATADESK_STT_CMD='your-stt-engine {wav} {locale}'
+```
+
+The engine receives the WAV path and locale and must print only the
+transcript. **FataDesk does not bundle a speech model or engine yet** —
+no small, clearly-licensed model with verified Indonesian support was
+bundled in this build, so voice recognition quality depends entirely on
+the engine you supply. External transcription (OpenAI-compatible
+`/audio/transcriptions`) is a separate explicit opt-in
+(`--stt-external --stt-base-url ... --stt-model ...`, key from
+`FATADESK_STT_API_KEY`); your audio then leaves the machine. It is never
+used silently.
+
+### Multi-step tasks
+
+`--task --max-steps N "goal"` runs a bounded observe-decide-guard-
+confirm-execute loop. With an external brain the model plans each next
+action from the goal plus summaries of earlier steps (those summaries
+are sent to the endpoint in this mode only). The local Fata-Action model
+decides one action per step and **cannot plan like an LLM**; locally,
+supply the steps yourself:
+
+```bash
+cargo run -p fatadesk-cli -- --execute --hud \
+  --steps "Klik Judul; Ketik halo; Klik Simpan"
+```
+
+The loop stops on done/ask/abstain, a rejected confirmation, a guard
+block, the step budget, or your takeover. Every step passes the same
+guard and dangerous-action confirmation; a planner cannot approve its
+own action.
+
+### Screen vision (external, opt-in per session)
+
+`--brain vision-external --execute` captures the screen at every step
+(downscaled to at most 1280 px wide) and sends the PNG to the external
+endpoint you chose. **Screen contents, including private text, become
+visible to that endpoint.** The HUD shows `VISION ON` while it runs.
+The local default brain never captures or sends the screen.
+`--screenshot-out screen.png` (without `--execute`) only saves a
+screenshot locally and sends nothing. Linux capture reads the X11 root
+window via `tools/fatadesk_capture.py`; on Wayland it reports the limit
+(portal ScreenCast is not implemented) instead of faking an image. The
+HUD window may appear in a capture. Windows capture uses GDI BitBlt and
+is cross-compile checked only.
+
+### HUD status and fast takeover
+
+`--hud` shows a small always-on-top status window (Linux GTK; status
+text in the terminal on Windows, where a persistent HUD window is not
+built yet): listening, transcribing, planning, step N of M, waiting for
+confirmation, vision active, stopped/done, plus the voice transcript.
+On Linux the HUD is click-through except its Stop button where input
+shaping is available. **Takeover:** moving the mouse or pressing a key
+stops the agent before the next action (X11 pointer/keymap polling on
+Linux, cursor/async-key polling on Windows), as do the HUD Stop button
+and the emergency-stop file. `--no-takeover` disables only the
+pointer/keyboard watch. Takeover is proven programmatically (stop file
+and headless tests); behaviour on a real graphical desktop is untested.
+
+### Local packages
+
+`packaging/linux/make-bundle.sh` builds a repeatable Linux x86_64 bundle
+(CLI + MCP binaries, Fata-Action iteration-4 ONNX model and tokenizer,
+ONNX Runtime library, helper tools, licenses, README, SHA256SUMS) and a
+`.tar.gz` archive, locally only. `packaging/windows/fatadesk.nsi` is the
+NSIS installer script; it includes the same model/runtime/license files
+when they are staged beside the executables (`/nonfatal` otherwise).
+No package is published as a release asset by these scripts, and the
+Windows installer remains untested on a user's real PC.
+
+
 ## MCP server
 
 `fatadesk-mcp` speaks MCP over stdio. By default it exposes only
@@ -179,8 +280,10 @@ bill your endpoint.
 
 What is sent to the endpoint: the command, command/UI locales, app name,
 window title, and each element's id, role, label, enabled, and selected
-flags. Element values are never sent — password values in particular —
-and neither is history. The API key is read from the environment only; it
+flags. Element values are never sent — password values in particular.
+History is not sent in single-step mode; in planner task mode the step
+summaries are sent, and in vision-external mode a screenshot is sent, as
+documented above. The API key is read from the environment only; it
 is never stored in a config file or printed.
 
 External mode is **not** offline or private, and usage cost is yours. The
@@ -248,6 +351,10 @@ quoted labels 1.0000.
   confidence is not calibrated (see above).
 - Training templates cover 50 locales but translations have not been audited
   by native speakers.
+- Voice recognition has no bundled model/engine yet (see above); screen
+  vision and external planning are unmeasured and depend on the endpoint
+  you choose; Wayland screen capture is not implemented; the persistent
+  HUD window exists on Linux only.
 - An INT8-quantized model (17.5 MB) exists experimentally but is **not**
   adopted: it fails at batch size > 1 and its Rust latency/RAM are unmeasured.
   It is not part of this release.

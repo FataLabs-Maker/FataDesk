@@ -147,8 +147,28 @@ Use ask when the command matches multiple elements or is ambiguous. \
 Use abstain when no element matches. Never target a password_field.";
 
 /// Build the chat-completions request body. Element values and history
-/// are deliberately omitted so nothing beyond labels leaves the machine.
+/// are deliberately omitted so nothing beyond labels leaves the machine,
+/// and no screenshot is ever attached by this function.
 pub fn build_request_body(config: &ExternalConfig, observation: &Observation) -> Value {
+    build_request_body_with(config, observation, None, false)
+}
+
+/// Like `build_request_body`, with two explicit opt-ins the caller must
+/// have enabled for this session:
+/// - `screenshot_png`: attach a PNG screenshot as an image part. This is
+///   the external vision mode; screen contents (which may include
+///   private text) become visible to the chosen endpoint. The CLI only
+///   passes a screenshot with `--vision-external`, shows a HUD indicator
+///   while it is active, and the local default brain never sends one.
+/// - `include_history`: include summaries of earlier task steps so an
+///   external planner can run a multi-step task. Single-step mode never
+///   sends history.
+pub fn build_request_body_with(
+    config: &ExternalConfig,
+    observation: &Observation,
+    screenshot_png: Option<&[u8]>,
+    include_history: bool,
+) -> Value {
     let elements: Vec<Value> = observation
         .elements
         .iter()
@@ -162,7 +182,7 @@ pub fn build_request_body(config: &ExternalConfig, observation: &Observation) ->
             })
         })
         .collect();
-    let user_payload = json!({
+    let mut user_payload = json!({
         "command": observation.command,
         "command_locale": observation.command_locale,
         "ui_locale": observation.ui_locale,
@@ -170,12 +190,24 @@ pub fn build_request_body(config: &ExternalConfig, observation: &Observation) ->
         "window_title": observation.window_title,
         "elements": elements,
     });
+    if include_history {
+        user_payload["step_history"] = json!(observation.history);
+    }
+    let user_content = match screenshot_png {
+        Some(png) => json!([
+            {"type": "text", "text": user_payload.to_string()},
+            {"type": "image_url", "image_url": {
+                "url": format!("data:image/png;base64,{}", base64_encode(png))
+            }},
+        ]),
+        None => json!(user_payload.to_string()),
+    };
     json!({
         "model": config.model,
         "temperature": 0,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_payload.to_string()},
+            {"role": "user", "content": user_content},
         ],
     })
 }
@@ -301,6 +333,20 @@ pub fn parse_response(
     validate_decision(raw, observation)
 }
 
+/// Standard base64 (with padding), for the vision image data URL.
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        out.push(TABLE[(b[0] >> 2) as usize] as char);
+        out.push(TABLE[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(b[2] & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
 /// The safe output used whenever the external model cannot be trusted
 /// for this step: wait and abstain, never execute.
 pub fn abstain_output() -> ModelOutput {
@@ -321,6 +367,18 @@ pub fn predict(
     config: &ExternalConfig,
     observation: &Observation,
 ) -> Result<ModelOutput, ExternalError> {
+    predict_with(config, observation, None, false)
+}
+
+/// Ask the external endpoint for one decision, optionally with a
+/// screenshot (vision opt-in) and step history (planner opt-in). See
+/// `build_request_body_with` for the privacy contract.
+pub fn predict_with(
+    config: &ExternalConfig,
+    observation: &Observation,
+    screenshot_png: Option<&[u8]>,
+    include_history: bool,
+) -> Result<ModelOutput, ExternalError> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(config.timeout))
         .build()
@@ -331,7 +389,7 @@ pub fn predict(
     if let Some(api_key) = &config.api_key {
         request = request.header("Authorization", &format!("Bearer {api_key}"));
     }
-    let body = build_request_body(config, observation);
+    let body = build_request_body_with(config, observation, screenshot_png, include_history);
     let mut response = request
         .send_json(&body)
         .map_err(|e| ExternalError::Transport(e.to_string()))?;
@@ -358,7 +416,17 @@ pub fn predict_or_abstain(
     config: &ExternalConfig,
     observation: &Observation,
 ) -> (ModelOutput, Option<ExternalError>) {
-    match predict(config, observation) {
+    predict_or_abstain_with(config, observation, None, false)
+}
+
+/// `predict_or_abstain` with the vision/planner opt-ins of `predict_with`.
+pub fn predict_or_abstain_with(
+    config: &ExternalConfig,
+    observation: &Observation,
+    screenshot_png: Option<&[u8]>,
+    include_history: bool,
+) -> (ModelOutput, Option<ExternalError>) {
+    match predict_with(config, observation, screenshot_png, include_history) {
         Ok(output) => (output, None),
         Err(error) => (abstain_output(), Some(error)),
     }
@@ -510,5 +578,20 @@ mod tests {
             ExternalConfig::new("http://127.0.0.1:9/v1/chat/completions".into(), "m".into(), None)
                 .unwrap();
         assert_eq!(cfg.endpoint(), "http://127.0.0.1:9/v1/chat/completions");
+    }
+
+    #[test]
+    fn vision_and_history_only_when_opted_in() {
+        let obs = observation();
+        let plain = build_request_body(&config(), &obs).to_string();
+        assert!(!plain.contains("image_url"), "screenshot attached without opt-in");
+        assert!(!plain.contains("langkah sebelumnya"), "history sent without opt-in");
+        let png = [137u8, 80, 78, 71];
+        let vision = build_request_body_with(&config(), &obs, Some(&png), true).to_string();
+        assert!(vision.contains("data:image/png;base64,iVBORw=="));
+        assert!(vision.contains("langkah sebelumnya"));
+        assert!(!vision.contains("rahasia-123"), "password value leaked in vision mode");
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        assert_eq!(base64_encode(b""), "");
     }
 }

@@ -274,6 +274,80 @@ pub fn overlay_confirm_outcome(
     }
 }
 
+
+/// Live HUD status shown while a task runs. Written to a small JSON file
+/// the graphical HUD polls; the terminal prints the same text. The HUD is
+/// display-only: it cannot approve, execute, or override the guard. Its
+/// Stop button writes the emergency-stop file instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HudPhase {
+    Listening,
+    Transcribing,
+    Planning,
+    Step,
+    WaitingConfirmation,
+    VisionActive,
+    Stopped,
+    Done,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HudState {
+    pub phase: HudPhase,
+    pub step: u32,
+    pub max_steps: u32,
+    pub detail: String,
+    /// True only while a screenshot is being sent to an external vision
+    /// model the user explicitly enabled for this session.
+    pub vision_active: bool,
+    pub transcript: Option<String>,
+}
+
+impl HudState {
+    pub fn new(phase: HudPhase, detail: impl Into<String>) -> Self {
+        Self { phase, step: 0, max_steps: 0, detail: detail.into(), vision_active: false, transcript: None }
+    }
+    pub fn render_text(&self) -> String {
+        let phase = match self.phase {
+            HudPhase::Listening => "Listening (push-to-talk)",
+            HudPhase::Transcribing => "Transcribing voice command",
+            HudPhase::Planning => "Planning",
+            HudPhase::Step => "Working",
+            HudPhase::WaitingConfirmation => "Waiting for your confirmation",
+            HudPhase::VisionActive => "Screen vision ACTIVE (external model)",
+            HudPhase::Stopped => "Stopped",
+            HudPhase::Done => "Done",
+        };
+        let mut text = format!("FataDesk HUD | {phase}");
+        if self.max_steps > 0 {
+            text.push_str(&format!(" | step {}/{}", self.step, self.max_steps));
+        }
+        if self.vision_active {
+            text.push_str(" | VISION ON");
+        }
+        if !self.detail.is_empty() {
+            text.push_str(&format!(" | {}", self.detail));
+        }
+        if let Some(transcript) = &self.transcript {
+            text.push_str(&format!(" | heard: \"{transcript}\""));
+        }
+        text.push_str(" | move mouse / press a key / Stop to take over");
+        text
+    }
+    /// Atomically replace the HUD status file the graphical HUD polls.
+    pub fn write_to(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_string(self).map_err(io::Error::other)?)?;
+        fs::rename(&tmp, path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,5 +406,23 @@ mod tests {
         assert_eq!(history.read_all().unwrap().len(), 1);
         history.clear().unwrap();
         assert!(history.read_all().unwrap().is_empty());
+    }
+
+    #[test]
+    fn hud_state_renders_and_roundtrips() {
+        let mut hud = HudState::new(HudPhase::Step, "Klik Simpan");
+        hud.step = 2;
+        hud.max_steps = 5;
+        hud.vision_active = true;
+        hud.transcript = Some("klik simpan".into());
+        let text = hud.render_text();
+        assert!(text.contains("step 2/5"));
+        assert!(text.contains("VISION ON"));
+        assert!(text.contains("heard:"));
+        let path = std::env::temp_dir().join("fatadesk-hud-test.json");
+        hud.write_to(&path).unwrap();
+        let back: HudState = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back.step, 2);
+        assert!(back.vision_active);
     }
 }
