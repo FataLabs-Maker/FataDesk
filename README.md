@@ -5,8 +5,8 @@
 > metrics are on synthetic template data only, real-UI performance is
 > unproven, locked test v4 decision accuracy is 0.9480 and risk 0.9850, the
 > confirmation guard is mandatory, the Windows installer is untested on a
-> real user's PC, the graphical overlay is Linux-only and proven only
-> headless, and the CLI
+> real user's PC, the Linux graphical overlay is proven only
+> headless and the Windows overlay is cross-compile checked only, and the CLI
 > defaults to a mock model. Do not rely on FataDesk to operate a real desktop
 > unattended.
 
@@ -43,8 +43,8 @@ not distributed.
 - `crates/fatadesk-linux` / `crates/fatadesk-windows` — AT-SPI and UI
   Automation adapters (observe, click, type).
 - `crates/fatadesk-ui` — overlay state, terminal/overlay confirmation,
-  history, emergency stop. The Linux graphical overlay window is
-  `tools/fatadesk_overlay.py` (GTK 3).
+  history, emergency stop. Graphical overlay: `tools/fatadesk_overlay.py`
+  (GTK 3) on Linux, native Win32 window on Windows.
 - `crates/fatadesk-mcp` — stdio MCP server: decision tool by default,
   plus an opt-in execution tool on the same agent loop (see below).
 - `tools/` — reference inference (`infer_fata_action.py`), training code,
@@ -116,18 +116,21 @@ into a text field worked, and a delete click was blocked pending
 confirmation for both the mock and external brains. A real graphical
 desktop/Wayland and a real Windows PC are still untested.
 
-### Graphical overlay confirmation (`--overlay`, Linux)
+### Graphical overlay confirmation (`--overlay`)
 
 Add `--overlay` to `--execute` to confirm dangerous actions in a small
-always-on-top GTK window (status, exact confirmation text, Approve /
-Reject / Emergency stop buttons, recent history) instead of the
+always-on-top window (GTK on Linux, native Win32 on Windows; status,
+exact confirmation text, Approve / Reject / Emergency stop buttons,
+recent history) instead of the
 terminal: `cargo run -p fatadesk-cli -- --execute --overlay "Klik Hapus"`.
 Reject, timeout (60 s), or closing the window means nothing executes;
 Emergency stop also creates the `FATADESK_EMERGENCY_STOP_FILE`. Without
 `--overlay` behavior is unchanged. Verified headless under Xvfb: the
 overlay rendered, Approve executed a delete click, Reject and Emergency
-stop did not. Windows has the same interface but no verified native
-renderer yet, so overlay confirmation there rejects (use the terminal).
+stop did not. The Windows Win32 renderer has the same interface and
+cross-compiles, but has not been run on a real Windows PC yet. If the
+overlay cannot be shown at all, confirmation falls back to the
+terminal; an explicit Reject never falls back.
 
 ## MCP server
 
@@ -235,8 +238,9 @@ quoted labels 1.0000.
   a test window (password typing rejected) and the Windows adapter plus
   agent loop cross-compile, but the loop has not run on a real Windows
   PC; the NSIS installer (637 KB) has not yet been run on one either.
-- The graphical overlay is Linux GTK only and proven only headless under
-  Xvfb; no verified Windows overlay renderer yet. The CLI still defaults
+- The Linux graphical overlay is proven only headless under Xvfb; the
+  Windows Win32 overlay renderer cross-compiles but has not run on a
+  real Windows PC. The CLI still defaults
   to the mock model
   (external mode is opt-in and unmeasured; see above);
   ONNX Runtime must be bundled for a release build.

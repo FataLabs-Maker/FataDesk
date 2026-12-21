@@ -36,9 +36,10 @@ real action.
 Steps are recorded in a local history file (`FATADESK_HISTORY`, default
 `fatadesk-history.jsonl`) that you can delete. To halt execution, set
 `FATADESK_EMERGENCY_STOP_FILE` to a path and create that file. There is
-confirmation happens in the terminal. On Linux, add `--overlay` to
-confirm in a small graphical window instead (Approve / Reject /
-Emergency stop; reject or timeout cancels):
+confirmation happens in the terminal. Add `--overlay` to confirm in a
+small graphical window instead (GTK on Linux, native Win32 on Windows;
+Approve / Reject / Emergency stop; reject or timeout cancels; if the
+overlay cannot be shown, confirmation falls back to the terminal):
 
 ```bash
 ./fatadesk-cli --execute --overlay "Klik Hapus"

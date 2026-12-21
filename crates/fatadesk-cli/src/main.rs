@@ -2,7 +2,7 @@ use fatadesk_agent::run_step;
 use fatadesk_core::{guard, mock_model, Decision, Element, ModelOutput, Observation, Role};
 use fatadesk_external::{predict_or_abstain, ExternalConfig};
 use fatadesk_model::{OnnxModel, PointerMode};
-use fatadesk_ui::{overlay_confirm, EmergencyStop, LocalHistory};
+use fatadesk_ui::{overlay_confirm_outcome, EmergencyStop, LocalHistory, OverlayOutcome};
 use std::env;
 use std::fs;
 use std::io::{BufRead, Write};
@@ -338,7 +338,12 @@ fn run_execute(
     let overlay_history = history_path.clone();
     let mut confirmer = |text: &str| -> bool {
         if options.overlay {
-            return overlay_confirm(text, Some(&overlay_history), &overlay_emergency);
+            match overlay_confirm_outcome(text, Some(&overlay_history), &overlay_emergency) {
+                OverlayOutcome::Approved => return true,
+                OverlayOutcome::Rejected => return false,
+                // Overlay could not be shown: fall back to the terminal.
+                OverlayOutcome::Unavailable => {}
+            }
         }
         println!("{text}");
         print!("Type yes to execute this action: ");

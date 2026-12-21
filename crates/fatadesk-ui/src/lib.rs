@@ -1,9 +1,10 @@
 //! Overlay state, confirmation, local history, and emergency stop.
 //!
-//! The Linux graphical overlay is `tools/fatadesk_overlay.py` (GTK 3),
+//! The Linux graphical overlay is `tools/fatadesk_overlay.py` (GTK 3) and
+//! the Windows one is a native Win32 window (`windows_overlay`), both
 //! driven through `overlay_confirm`; the safety logic and displayed text
-//! live here so the graphical UI cannot change the rules. Windows has the
-//! same interface but no verified native renderer yet.
+//! live here so the graphical UI cannot change the rules. The Windows
+//! renderer is cross-compile checked only, not yet run on a real PC.
 
 use fatadesk_core::{Decision, ModelOutput, Observation, Risk};
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+#[cfg(windows)]
+mod windows_overlay;
 
 #[derive(Debug, Clone, Default)]
 pub struct EmergencyStop {
@@ -177,18 +181,38 @@ pub fn terminal_confirm(text: &str) -> bool {
     line.trim().eq_ignore_ascii_case("yes")
 }
 
+/// Result of asking in the graphical overlay. `Unavailable` means the
+/// overlay itself could not be shown, so the caller may fall back to
+/// terminal confirmation; an explicit Reject never falls back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayOutcome {
+    Approved,
+    Rejected,
+    Unavailable,
+}
+
 /// Ask the human in the native graphical overlay (Linux GTK window in
-/// `tools/fatadesk_overlay.py`; path overridable with
-/// `FATADESK_OVERLAY_SCRIPT`, interpreter with `FATADESK_PYTHON`).
-/// Approve = true; Reject, timeout, window close, missing toolkit, or
-/// Emergency stop = false (emergency also trips `emergency`). On
-/// non-Linux platforms the same interface exists but returns false until
-/// a native renderer is built and verified there.
+/// `tools/fatadesk_overlay.py`, path overridable with
+/// `FATADESK_OVERLAY_SCRIPT`, interpreter with `FATADESK_PYTHON`;
+/// native Win32 window on Windows). Approve = true; Reject, timeout,
+/// window close, or Emergency stop = false (emergency also trips
+/// `emergency`).
 pub fn overlay_confirm(
     text: &str,
     history_path: Option<&Path>,
     emergency: &EmergencyStop,
 ) -> bool {
+    overlay_confirm_outcome(text, history_path, emergency) == OverlayOutcome::Approved
+}
+
+/// Like `overlay_confirm`, but distinguishes "overlay could not be
+/// shown" (`Unavailable`, terminal fallback allowed) from an explicit
+/// human Reject (never falls back).
+pub fn overlay_confirm_outcome(
+    text: &str,
+    history_path: Option<&Path>,
+    emergency: &EmergencyStop,
+) -> OverlayOutcome {
     #[cfg(target_os = "linux")]
     {
         use std::process::{Command, Stdio};
@@ -196,6 +220,9 @@ pub fn overlay_confirm(
         let script = std::env::var_os("FATADESK_OVERLAY_SCRIPT")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("tools/fatadesk_overlay.py"));
+        if !script.exists() {
+            return OverlayOutcome::Unavailable;
+        }
         let python = std::env::var_os("FATADESK_PYTHON")
             .unwrap_or_else(|| std::ffi::OsString::from("python3"));
         let mut command = Command::new(python);
@@ -212,34 +239,38 @@ pub fn overlay_confirm(
             command.arg("--history").arg(path);
         }
         let Ok(mut child) = command.spawn() else {
-            return false;
+            return OverlayOutcome::Unavailable;
         };
         let deadline = Instant::now() + Duration::from_secs(70);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => match status.code() {
-                    Some(0) => return true,
+                    Some(0) => return OverlayOutcome::Approved,
                     Some(2) => {
                         emergency.stop();
-                        return false;
+                        return OverlayOutcome::Rejected;
                     }
-                    _ => return false,
+                    _ => return OverlayOutcome::Rejected,
                 },
                 Ok(None) => {
                     if Instant::now() >= deadline {
                         let _ = child.kill();
-                        return false;
+                        return OverlayOutcome::Rejected;
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                Err(_) => return false,
+                Err(_) => return OverlayOutcome::Rejected,
             }
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        windows_overlay::windows_overlay_confirm(text, history_path, emergency)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (text, history_path, emergency);
-        false
+        OverlayOutcome::Unavailable
     }
 }
 

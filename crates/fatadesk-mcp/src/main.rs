@@ -23,7 +23,9 @@ use fatadesk_agent::run_step;
 use fatadesk_core::{guard, mock_model, ModelOutput, Observation};
 use fatadesk_external::{predict_or_abstain, ExternalConfig};
 use fatadesk_model::{OnnxModel, PointerMode};
-use fatadesk_ui::{overlay_confirm, terminal_confirm, EmergencyStop, LocalHistory};
+use fatadesk_ui::{
+    overlay_confirm_outcome, terminal_confirm, EmergencyStop, LocalHistory, OverlayOutcome,
+};
 use serde_json::{json, Value};
 use std::env;
 use std::io::{self, BufRead, Write};
@@ -153,7 +155,12 @@ impl Server {
         let emergency_clone = self.emergency.clone();
         let mut confirmer = |text: &str| -> bool {
             if overlay {
-                overlay_confirm(text, Some(&history_path), &emergency_clone)
+                match overlay_confirm_outcome(text, Some(&history_path), &emergency_clone) {
+                    OverlayOutcome::Approved => true,
+                    OverlayOutcome::Rejected => false,
+                    // Overlay could not be shown: human terminal fallback.
+                    OverlayOutcome::Unavailable => terminal_confirm(text),
+                }
             } else {
                 // Human at the server terminal, never the MCP client.
                 terminal_confirm(text)
